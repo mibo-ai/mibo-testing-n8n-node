@@ -21,7 +21,7 @@ That's it. No filters, no per-node config, no host-level setup.
 
 ## What leaves n8n
 
-The node captures available workflow observations, applies Sensitive Data Protection to cloned parameters, outputs, tool arguments, and user metadata, then sends the canonical trace to **hosted Mibo Testing**. This applies to self-hosted n8n as well. Original workflow items are omitted from the node output by default; enabling **Include Input Data in Output** returns them unchanged.
+The node captures available workflow observations, applies Sensitive Data Protection to cloned parameters, outputs, tool arguments, tool results, and user metadata, then sends the canonical trace to **hosted Mibo Testing**. This applies to self-hosted n8n as well. Original workflow items are omitted from the node output by default; enabling **Include Input Data in Output** returns them unchanged.
 
 Automatic Sensitive Data Protection is enabled by default. Custom Sensitive Data Protection is optional and uses deep-search paths such as `email`, `customer.email`, or `customers.*.email`; every matching occurrence is protected before transmission. Encryption at rest does not replace capture-time protection.
 

@@ -610,6 +610,47 @@ describe('MiboTesting.execute', () => {
       );
     });
 
+    it('redacts a JSON string observation in the tool result and the agent output', async () => {
+      const agentWithSteps = DEFAULT_WORKFLOW_NODES.map((n) =>
+        n.name === 'AI Agent'
+          ? { ...n, parameters: { options: { returnIntermediateSteps: true } } }
+          : n,
+      );
+      const { mock } = createMockExecuteFunctions({
+        params: {
+          automaticRedaction: true,
+          manualRedaction: true,
+          redactionFields: { fieldPaths: [{ path: 'email' }] },
+        },
+        workflowResponse: { nodes: agentWithSteps, connections: DEFAULT_CONNECTIONS },
+        itemsProxy: {
+          Webhook: [{ body: 'hi' }],
+          'HTTP Request': [{ ok: true }],
+          'AI Agent': [
+            {
+              output: 'done',
+              intermediateSteps: [
+                {
+                  action: { tool: 'lookup', toolInput: {} },
+                  observation: '[{"email":"private@example.com","apiKey":"sk-secret","city":"Lisbon"}]',
+                },
+              ],
+            },
+          ],
+        },
+      });
+      await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const toolSpan = payload.spans.find((span) => span.attributes['gen_ai.tool.name'] === 'lookup');
+      expect(toolSpan?.attributes['gen_ai.tool.call.result']).toBe(
+        '[{"email":"[REDACTED]","apiKey":"[REDACTED]","city":"Lisbon"}]',
+      );
+      const serialized = JSON.stringify(payload.spans);
+      expect(serialized).not.toContain('sk-secret');
+      expect(serialized).not.toContain('private@example.com');
+    });
+
     it('refuses invalid manual paths before sending a trace', async () => {
       const { mock } = createMockExecuteFunctions({
         params: {

@@ -67,7 +67,32 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * n8n delivers some values, such as an agent's tool observation, as a JSON string.
+ * A string that holds a JSON object or array is redacted as its parsed value and
+ * serialized again only when something matched. Any other string passes through.
+ */
+function redactJsonString(
+  value: string,
+  redact: (parsed: unknown) => RedactionResult,
+): RedactionResult {
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return { value, matches: 0 };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { value, matches: 0 };
+  }
+  const result = redact(parsed);
+  return result.matches > 0
+    ? { value: JSON.stringify(result.value), matches: result.matches }
+    : { value, matches: 0 };
+}
+
 function automaticRedaction(value: unknown): RedactionResult {
+  if (typeof value === 'string') return redactJsonString(value, automaticRedaction);
+
   if (Array.isArray(value)) {
     let summary = 0;
     const redacted = value.map((entry) => {
@@ -129,6 +154,10 @@ function redactSelectorMatch(value: unknown, segments: string[], index: number):
 }
 
 function redactSelectorSearch(value: unknown, segments: string[]): RedactionResult {
+  if (typeof value === 'string') {
+    return redactJsonString(value, (parsed) => redactSelectorSearch(parsed, segments));
+  }
+
   if (Array.isArray(value)) {
     let matches = 0;
     const redacted = value.map((entry) => {

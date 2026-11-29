@@ -67,6 +67,7 @@ API keys are stored as password fields and never logged.
 | Node name, type, parameters, and captured output | Observed | Sent in canonical spans when the supported n8n APIs expose them. |
 | Prompt, response, model, and token usage | Conditional | Depends on the executed node exposing those values in parameters or output. |
 | Tool calls and arguments | Conditional | Enable **Return Intermediate Steps** on the AI Agent. |
+| Tool results | Conditional | Copied from each step's `observation` after redaction. Requires **Return Intermediate Steps**. |
 | Exact node inputs, timing, and retries | Unavailable | The community node cannot access these reliably through supported APIs. |
 
 Do not interpret unavailable values as zero; the node does not infer them from adjacent outputs or POST duration.
