@@ -56,6 +56,23 @@ function readAllRuns(proxy: ItemsProxy, nodeName: string): INodeExecutionData[] 
   }
 }
 
+// IF, Switch and Filter put a node's items on one output index (IF true is 0, false is 1).
+// A node that ran has run data, even when output 0 is empty because the item took another
+// branch, so every output index is probed. n8n throws only when the node has no run data.
+const MAX_PROBED_OUTPUTS = 32;
+
+function nodeHasRunData(proxy: ItemsProxy, nodeName: string): boolean {
+  for (let outputIndex = 0; outputIndex < MAX_PROBED_OUTPUTS; outputIndex++) {
+    try {
+      proxy.$items(nodeName, outputIndex, 0);
+      return true;
+    } catch {
+      // no data on this output index — try the next one
+    }
+  }
+  return false;
+}
+
 export class MiboTesting implements INodeType {
   description: INodeTypeDescription = {
     displayName: 'Mibo Testing',
@@ -415,6 +432,10 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
         }
       } catch {
         // node not reachable in this execution branch — fall through below
+      }
+      if (!captured && nodeHasRunData(proxy, nodeName)) {
+        sources.push({ nodeName, type, status: 'success', items: [], parameters });
+        captured = true;
       }
     }
 
