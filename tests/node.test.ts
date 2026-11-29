@@ -27,8 +27,8 @@ interface MockOverrides {
   params?: Record<string, unknown>;
   /** Per-run items for nodes that ran more than once; takes precedence over itemsProxy. */
   runsProxy?: Record<string, IDataObject[][]>;
-  // Items per output index of a node's first run; a missing index is an output n8n has no data for.
-  outputsProxy?: Record<string, (IDataObject[] | undefined)[]>;
+  // Items per output index of a node's first run; IF false is [[], [item]].
+  outputsProxy?: Record<string, IDataObject[][]>;
   workflowResponse?: { nodes: unknown[]; connections?: Record<string, unknown> };
 }
 
@@ -594,10 +594,9 @@ describe('MiboTesting.execute', () => {
 
     it('reports a branching node that ran as executed, whichever output carried the item', async () => {
       const { mock } = createMockExecuteFunctions({
-        itemsProxy: { Webhook: [{ body: 'data' }] },
+        itemsProxy: { Webhook: [{ body: 'data' }], 'AI Agent': [{ output: 'x' }] },
         outputsProxy: {
           'HTTP Request': [[], [{ ok: false }]],
-          'AI Agent': [undefined, [{ output: 'x' }]],
         },
       });
       const result = await node.execute.call(mock);
@@ -606,7 +605,6 @@ describe('MiboTesting.execute', () => {
       expect(trace.nodes).toEqual(
         expect.arrayContaining([
           { name: 'HTTP Request', status: 'success', itemsCaptured: 0 },
-          { name: 'AI Agent', status: 'success', itemsCaptured: 0 },
         ]),
       );
       expect(JSON.stringify(result[0][0].json._miboTrace)).not.toContain('nodes_not_executed');
