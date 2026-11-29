@@ -27,6 +27,8 @@ interface MockOverrides {
   params?: Record<string, unknown>;
   /** Per-run items for nodes that ran more than once; takes precedence over itemsProxy. */
   runsProxy?: Record<string, IDataObject[][]>;
+  // Items per output index of a node's first run; IF false is [[], [item]].
+  outputsProxy?: Record<string, IDataObject[][]>;
   workflowResponse?: { nodes: unknown[]; connections?: Record<string, unknown> };
 }
 
@@ -115,6 +117,12 @@ function createMockExecuteFunctions(overrides: MockOverrides = {}) {
           const run = runs[runIndex ?? runs.length - 1];
           if (!run) throw new Error(`Run ${runIndex} of node ${nodeName} not found`);
           return run.map((json) => ({ json }));
+        }
+        const outputs = overrides.outputsProxy?.[nodeName];
+        if (outputs) {
+          const output = outputs[_outputIndex ?? 0];
+          if (!output || (runIndex ?? 0) > 0) throw new Error(`Node ${nodeName} has no data`);
+          return output.map((json) => ({ json }));
         }
         const items = itemsProxy[nodeName];
         if (!items || (runIndex ?? 0) > 0) throw new Error(`Node ${nodeName} not found`);
@@ -582,6 +590,40 @@ describe('MiboTesting.execute', () => {
 
       await expect(node.execute.call(mock)).rejects.toThrow(NodeOperationError);
       expect(mockSendTrace).not.toHaveBeenCalled();
+    });
+
+    it('reports a branching node that ran as executed, whichever output carried the item', async () => {
+      const { mock } = createMockExecuteFunctions({
+        itemsProxy: { Webhook: [{ body: 'data' }], 'AI Agent': [{ output: 'x' }] },
+        outputsProxy: {
+          'HTTP Request': [[], [{ ok: false }]],
+        },
+      });
+      const result = await node.execute.call(mock);
+      const trace = (result[0][0].json._miboTrace as IDataObject).trace as IDataObject;
+
+      expect(trace.nodes).toEqual(
+        expect.arrayContaining([
+          { name: 'HTTP Request', status: 'success', itemsCaptured: 0 },
+        ]),
+      );
+      expect(JSON.stringify(result[0][0].json._miboTrace)).not.toContain('nodes_not_executed');
+    });
+
+    it('reports a node with zero passing items as executed and a node without run data as skipped', async () => {
+      const { mock } = createMockExecuteFunctions({
+        itemsProxy: { Webhook: [{ body: 'data' }] },
+        outputsProxy: { 'HTTP Request': [[]] },
+      });
+      const result = await node.execute.call(mock);
+      const trace = (result[0][0].json._miboTrace as IDataObject).trace as IDataObject;
+
+      expect(trace.nodes).toEqual(
+        expect.arrayContaining([
+          { name: 'HTTP Request', status: 'success', itemsCaptured: 0 },
+          { name: 'AI Agent', status: 'skipped', itemsCaptured: 0 },
+        ]),
+      );
     });
 
     it('returns a structured recommendation for nodes without output', async () => {
