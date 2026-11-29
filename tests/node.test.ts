@@ -95,7 +95,7 @@ function createMockExecuteFunctions(overrides: MockOverrides = {}) {
     connections: DEFAULT_CONNECTIONS,
   };
 
-  const httpRequest = vi.fn(async (_opts?: unknown) => workflowResponse);
+  const httpRequest = vi.fn<(opts?: unknown) => Promise<typeof workflowResponse>>(async () => workflowResponse);
 
   const mock = {
     getInputData: vi.fn(() => inputItems),

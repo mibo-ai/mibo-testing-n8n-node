@@ -1,3 +1,5 @@
+// Test-only file, never shipped in the package; it asserts platform path joining.
+// eslint-disable-next-line @n8n/community-nodes/no-restricted-imports
 import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
