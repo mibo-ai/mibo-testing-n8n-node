@@ -3,6 +3,7 @@ import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  MiboTestingApi,
   MIBO_API_URL_EXPRESSION,
   MIBO_HTTPS_URL_PATTERN,
   MIBO_LOOPBACK_HTTP_URL_PATTERN,
@@ -337,6 +338,12 @@ describe('credential test base URL rule', () => {
   it('embeds both patterns in the credential test expression and falls back to an unrequestable URL', () => {
     expect(MIBO_API_URL_EXPRESSION).toContain(MIBO_HTTPS_URL_PATTERN.source);
     expect(MIBO_API_URL_EXPRESSION).toContain(MIBO_LOOPBACK_HTTP_URL_PATTERN.source);
-    expect(MIBO_API_URL_EXPRESSION).toContain("'invalid-mibo-api-url'");
+    expect(MIBO_API_URL_EXPRESSION).toContain("'https://invalid.invalid'");
+  });
+
+  it('is wired into the credential test request, which does not follow redirects', () => {
+    const { request } = new MiboTestingApi().test;
+    expect(request.baseURL).toBe(MIBO_API_URL_EXPRESSION);
+    expect(request.disableFollowRedirect).toBe(true);
   });
 });

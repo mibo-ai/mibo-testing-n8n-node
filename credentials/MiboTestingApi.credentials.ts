@@ -14,7 +14,7 @@ export const MIBO_HTTPS_URL_PATTERN = /^https:\/\/[^\s/?#@\\]+(\/[^\s?#\\]*)?$/i
 export const MIBO_LOOPBACK_HTTP_URL_PATTERN =
   /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/[^\s?#\\]*)?$/i;
 
-export const MIBO_API_URL_EXPRESSION = `={{(function (v) { return /${MIBO_HTTPS_URL_PATTERN.source}/i.test(v) || /${MIBO_LOOPBACK_HTTP_URL_PATTERN.source}/i.test(v) ? v : 'invalid-mibo-api-url'; })(String($credentials.miboUrl || 'https://api.mibo-ai.com').trim().replace(/\\/+$/, ''))}}`;
+export const MIBO_API_URL_EXPRESSION = `={{(function (v) { return /${MIBO_HTTPS_URL_PATTERN.source}/i.test(v) || /${MIBO_LOOPBACK_HTTP_URL_PATTERN.source}/i.test(v) ? v : 'https://invalid.invalid'; })(String($credentials.miboUrl || 'https://api.mibo-ai.com').trim().replace(/\\/+$/, ''))}}`;
 
 export class MiboTestingApi implements ICredentialType {
   name = 'miboTestingApi';
@@ -72,8 +72,9 @@ export class MiboTestingApi implements ICredentialType {
 
   test: ICredentialTestRequest = {
     request: {
-      baseURL:
-        "={{($credentials.miboUrl || 'https://api.mibo-ai.com').trim().replace(/\\/+$/, '')}}",
+      baseURL: MIBO_API_URL_EXPRESSION,
+      // A redirect would forward x-api-key to wherever it points.
+      disableFollowRedirect: true,
       url: '/health',
       method: 'GET',
     },
