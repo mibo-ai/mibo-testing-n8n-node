@@ -330,6 +330,19 @@ describe('extractToolCalls', () => {
     items: [{ output: 'done', intermediateSteps }] as SpanSource['items'],
   });
 
+  it('counts each call once when a downstream node passes the agent steps along', () => {
+    const steps = [{ action: { tool: 'search', toolInput: { q: 'rsi' } }, observation: 'x' }];
+    const merge: SpanSource = {
+      nodeName: 'Merge',
+      type: 'n8n-nodes-base.merge',
+      status: 'success',
+      items: [{ output: 'done', intermediateSteps: steps }] as SpanSource['items'],
+    };
+    expect(extractToolCalls([agentSource(steps), merge])).toEqual([
+      { name: 'search', arguments: { q: 'rsi' }, agentNodeName: 'AI Agent' },
+    ]);
+  });
+
   it('pulls tool name and toolInput from each step', () => {
     const calls = extractToolCalls([
       agentSource([{ action: { tool: 'search', toolInput: { q: 'rsi' } }, observation: 'x' }]),

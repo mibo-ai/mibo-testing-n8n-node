@@ -9,6 +9,7 @@ import type {
   ToolCall,
   WorkflowNode,
 } from './types';
+import { INTERMEDIATE_STEPS_NODE_TYPES } from './constants';
 import { safeStringify } from './utils';
 
 export function buildMetadata(
@@ -184,6 +185,9 @@ export function extractToolCalls(sources: SpanSource[]): ToolCall[] {
   const calls: ToolCall[] = [];
   for (const source of sources) {
     if (source.status !== 'success') continue;
+    // Downstream nodes such as Merge, Loop Over Items or Set pass the agent's
+    // `intermediateSteps` along; counting them again would duplicate every call.
+    if (!INTERMEDIATE_STEPS_NODE_TYPES.includes(source.type)) continue;
     for (const item of source.items) {
       const steps = item.intermediateSteps;
       if (!Array.isArray(steps)) continue;
