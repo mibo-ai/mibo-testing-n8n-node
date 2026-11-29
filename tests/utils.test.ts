@@ -228,6 +228,18 @@ describe('fetchWorkflow', () => {
     ).rejects.toMatchObject({ httpCode: '403' });
   });
 
+  it('tells the user the n8n API key was rejected on an auth failure', async () => {
+    const httpRequest = vi.fn(async () => {
+      throw { message: 'Request failed', response: { status: 401, data: { message: 'unauthorized' } } };
+    });
+    await expect(
+      fetchWorkflow(makeNode(httpRequest), 'http://localhost:5678/api/v1', 'key', 'wf-1'),
+    ).rejects.toMatchObject({
+      message: 'n8n rejected the n8n API key',
+      description: expect.stringContaining('workflow:read'),
+    });
+  });
+
   it('keeps the actionable description when the connection is refused', async () => {
     const httpRequest = vi.fn(async () => {
       throw { message: 'connect ECONNREFUSED', code: 'ECONNREFUSED' };
