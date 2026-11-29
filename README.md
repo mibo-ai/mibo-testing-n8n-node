@@ -193,7 +193,7 @@ The node POSTs to `POST /public/traces` using the Mibo **Custom API** shape:
 
 ### Prerequisites
 
-- Node.js 22.22.0 (managed by mise for local n8n development)
+- Node.js 24.22.3 (managed by mise for local n8n development)
 - pnpm >= 10
 - Docker (for the default dev flow)
 
@@ -205,8 +205,7 @@ cd mibo-testing-n8n-node
 pnpm install
 ```
 
-This repository pins Node.js 22.22.0 and pnpm 10.28.2 in `mise.toml`, matching the
-local n8n runtime. Install mise, then run `mise install` and open a new shell (or activate
+This repository pins Node.js 24.22.3 and pnpm 10.28.2 in `mise.toml`. Install mise, then run `mise install` and open a new shell (or activate
 mise in the current shell) before running the commands below.
 
 ### Development
