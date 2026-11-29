@@ -62,12 +62,12 @@
     ]
   },
   "devDependencies": {
-    "@n8n/node-cli": "0.39.3",
+    "@n8n/node-cli": "0.58.8",
     "@types/node": "^22.0.0",
     "chokidar": "^4.0.0",
     "eslint": "9.29.0",
-    "oxfmt": "0.63.0",
     "n8n-workflow": "^2.7.0",
+    "oxfmt": "0.63.0",
     "pino": "^9.0.0",
     "pino-pretty": "^13.0.0",
     "skills": "^1.5.7",

@@ -95,7 +95,7 @@ function createMockExecuteFunctions(overrides: MockOverrides = {}) {
     connections: DEFAULT_CONNECTIONS,
   };
 
-  const httpRequest = vi.fn(async (_opts?: unknown) => workflowResponse);
+  const httpRequest = vi.fn<(opts?: unknown) => Promise<typeof workflowResponse>>(async () => workflowResponse);
 
   const mock = {
     getInputData: vi.fn(() => inputItems),
@@ -448,6 +448,17 @@ describe('MiboTesting.execute', () => {
         automaticEnabled: true,
         manualEnabled: false,
       });
+    });
+
+    it('declares the single capture operation as the default so saved workflows keep working', () => {
+      const operation = node.description.properties.find((property) => property.name === 'operation');
+      expect(operation?.type).toBe('options');
+      expect(operation?.noDataExpression).toBe(true);
+      expect(operation?.default).toBe('captureTrace');
+      expect(operation?.options).toEqual([
+        expect.objectContaining({ value: 'captureTrace', action: 'Capture workflow trace' }),
+      ]);
+      expect(node.description.version).toBe(1);
     });
 
     it('declares public sensitive-data protection controls', () => {

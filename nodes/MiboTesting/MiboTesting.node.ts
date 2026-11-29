@@ -74,6 +74,21 @@ export class MiboTesting implements INodeType {
     ],
     properties: [
       {
+        displayName: 'Operation',
+        name: 'operation',
+        type: 'options',
+        noDataExpression: true,
+        options: [
+          {
+            name: 'Capture Trace',
+            value: 'captureTrace',
+            description: 'Capture the executed workflow and send one trace to Mibo Testing',
+            action: 'Capture workflow trace',
+          },
+        ],
+        default: 'captureTrace',
+      },
+      {
         displayName: 'Agent ID',
         name: 'platformId',
         type: 'string',

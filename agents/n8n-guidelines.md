@@ -71,10 +71,10 @@ Authoritative validator: `npx @n8n/scan-community-package @mibo-ai/n8n-nodes-mib
 
 The official configuration disables `cred-class-field-documentation-url-miscased` because its autofix camelCases valid URLs. Don't re-enable without testing.
 
-For the full Cloud-verification scan (catches env vars, restricted imports, peerDependencies), run against the published tarball:
+Before publishing or opening a release PR, run these in order. The scan catches env vars, restricted imports and peerDependencies, and it is stricter than the local lint.
 
 ```bash
-npx @n8n/scan-community-package @mibo-ai/n8n-nodes-mibo-testing
+npx @n8n/node-cli@latest lint
+pnpm pack
+npx @n8n/scan-community-package <tarball>
 ```
-
-This is stricter than the local lint. Run it before opening a release PR if you touched anything in the hard-rules section above.
