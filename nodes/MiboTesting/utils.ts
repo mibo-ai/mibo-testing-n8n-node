@@ -68,11 +68,24 @@ export async function fetchWorkflow(
       });
     }
 
-    throw new NodeApiError(node.getNode(), error as JsonObject, {
-      message: 'Could not connect to your n8n instance',
-      description:
-        'Please check that your n8n API Key and Base URL are correct in the Mibo Testing credentials. You can find your API key in n8n under Settings > API. Make sure your n8n instance is running and reachable.',
+    const status = Number(
+      (error as { httpCode?: unknown; response?: { status?: unknown } })?.httpCode ??
+        (error as { response?: { status?: unknown } })?.response?.status,
+    );
+    const authFailure = status === 401 || status === 403;
+    const message = authFailure
+      ? 'n8n rejected the n8n API key'
+      : 'Could not connect to your n8n instance';
+    const description = authFailure
+      ? 'Create an n8n API key with the "workflow:read" scope under Settings > n8n API and paste it into the n8n API Key field of the Mibo Testing credentials.'
+      : 'Please check that your n8n API Key and Base URL are correct in the Mibo Testing credentials. You can find your API key in n8n under Settings > API. Make sure your n8n instance is running and reachable.';
+    const apiError = new NodeApiError(node.getNode(), error as JsonObject, {
+      message,
+      description,
     });
+    // NodeApiError prefers the upstream response text ("unauthorized") over the description option.
+    apiError.description = description;
+    throw apiError;
   }
 }
 
