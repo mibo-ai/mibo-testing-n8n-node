@@ -192,6 +192,21 @@ describe('buildCanonicalTracePayload', () => {
     expect(noArgs?.attributes['gen_ai.tool.call.arguments']).toBeUndefined();
   });
 
+  it('adds the tool result only when the step has an observation', () => {
+    const sources: SpanSource[] = [
+      { nodeName: 'AI Agent', type: '@n8n/n8n-nodes-langchain.agent', status: 'success', items: [{ output: 'ok' }] },
+    ];
+    const toolCalls = [
+      { name: 'search', result: '{"hits":2}', agentNodeName: 'AI Agent' },
+      { name: 'search', agentNodeName: 'AI Agent' },
+    ];
+    const spans = buildCanonicalTracePayload(sources, 'wf-1', {}, '', {}, toolCalls).spans.filter(
+      (s) => s.name === 'search',
+    );
+    expect(spans[0].attributes['gen_ai.tool.call.result']).toBe('{"hits":2}');
+    expect('gen_ai.tool.call.result' in spans[1].attributes).toBe(false);
+  });
+
   it('serializes BigInt parameters without throwing', () => {
     const withBigint: SpanSource[] = [
       {
@@ -339,7 +354,7 @@ describe('extractToolCalls', () => {
       items: [{ output: 'done', intermediateSteps: steps }] as SpanSource['items'],
     };
     expect(extractToolCalls([agentSource(steps), merge])).toEqual([
-      { name: 'search', arguments: { q: 'rsi' }, agentNodeName: 'AI Agent' },
+      { name: 'search', arguments: { q: 'rsi' }, result: 'x', agentNodeName: 'AI Agent' },
     ]);
   });
 
@@ -381,7 +396,7 @@ describe('extractToolCalls', () => {
       items: [{ intermediateSteps: steps }] as SpanSource['items'],
     };
     expect(extractToolCalls([sub])).toEqual([
-      { name: 'search', arguments: { q: 'a' }, agentNodeName: 'Execute Workflow' },
+      { name: 'search', arguments: { q: 'a' }, result: 'x', agentNodeName: 'Execute Workflow' },
     ]);
   });
 
@@ -389,7 +404,9 @@ describe('extractToolCalls', () => {
     const calls = extractToolCalls([
       agentSource([{ action: { tool: 'search', toolInput: { q: 'rsi' } }, observation: 'x' }]),
     ]);
-    expect(calls).toEqual([{ name: 'search', arguments: { q: 'rsi' }, agentNodeName: 'AI Agent' }]);
+    expect(calls).toEqual([
+      { name: 'search', arguments: { q: 'rsi' }, result: 'x', agentNodeName: 'AI Agent' },
+    ]);
   });
 
   it('falls back to messageLog tool_calls args when toolInput is empty (issue #23501)', () => {
@@ -413,7 +430,9 @@ describe('extractToolCalls', () => {
     const calls = extractToolCalls([
       agentSource([{ action: { tool: 'ping', toolInput: {} }, observation: 'pong' }]),
     ]);
-    expect(calls).toEqual([{ name: 'ping', arguments: undefined, agentNodeName: 'AI Agent' }]);
+    expect(calls).toEqual([
+      { name: 'ping', arguments: undefined, result: 'pong', agentNodeName: 'AI Agent' },
+    ]);
   });
 
   // Verbatim shape captured from a real n8n run (Date & Time tool, exec #5): toolInput
@@ -451,9 +470,32 @@ describe('extractToolCalls', () => {
       {
         name: 'Date_Time',
         arguments: { id: '68dee6d5-5183-42bc-a5c6-9280ffe5daf8' },
+        result: '[{"currentDate":"2026-06-15T16:48:38.986-03:00"}]',
         agentNodeName: 'AI Agent',
       },
     ]);
+  });
+
+  it('reads results as written for strings, serialized for objects, and none when absent', () => {
+    const calls = extractToolCalls([
+      agentSource([
+        { action: { tool: 'a', toolInput: {} }, observation: 'plain text' },
+        { action: { tool: 'b', toolInput: {} }, observation: { rows: [1] } },
+        { action: { tool: 'c', toolInput: {} } },
+        { action: { tool: 'd', toolInput: {} }, observation: '' },
+      ]),
+    ]);
+    expect(calls.map((c) => c.result)).toEqual(['plain text', '{"rows":[1]}', undefined, undefined]);
+  });
+
+  it('keeps the result of each repeated call', () => {
+    const calls = extractToolCalls([
+      agentSource([
+        { action: { tool: 'search', toolInput: { q: 'a' } }, observation: 'first' },
+        { action: { tool: 'search', toolInput: { q: 'a' } }, observation: 'second' },
+      ]),
+    ]);
+    expect(calls.map((c) => c.result)).toEqual(['first', 'second']);
   });
 
   it('matches the right tool_call by toolCallId when several are present', () => {

@@ -176,6 +176,12 @@ function resolveToolArguments(action: IDataObject): unknown {
   return undefined;
 }
 
+/** A step without an observation has no result. A string is kept as written. */
+function resolveToolResult(observation: unknown): string | undefined {
+  if (observation === undefined || observation === null || observation === '') return undefined;
+  return typeof observation === 'string' ? observation : safeStringify(observation);
+}
+
 /**
  * Recover the tools each agent actually invoked from its `intermediateSteps` output.
  * Only captured (success) sources carry output; nodes without `intermediateSteps`
@@ -210,6 +216,7 @@ export function extractToolCalls(sources: SpanSource[]): ToolCall[] {
         calls.push({
           name: tool,
           arguments: action ? resolveToolArguments(action) : undefined,
+          result: resolveToolResult((step as IDataObject).observation),
           agentNodeName: source.nodeName,
         });
       }
@@ -246,6 +253,7 @@ export function buildCanonicalTracePayload(
     if (call.arguments !== undefined) {
       attributes['gen_ai.tool.call.arguments'] = safeStringify(call.arguments);
     }
+    if (call.result !== undefined) attributes['gen_ai.tool.call.result'] = call.result;
     spans.push({
       span_id: randomUUID(),
       parent_span_id: spanIdByNode[call.agentNodeName] ?? null,

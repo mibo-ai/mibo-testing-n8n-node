@@ -572,6 +572,44 @@ describe('MiboTesting.execute', () => {
       );
     });
 
+    it('redacts tool results automatically and by manual path', async () => {
+      const agentWithSteps = DEFAULT_WORKFLOW_NODES.map((n) =>
+        n.name === 'AI Agent'
+          ? { ...n, parameters: { options: { returnIntermediateSteps: true } } }
+          : n,
+      );
+      const { mock } = createMockExecuteFunctions({
+        params: {
+          automaticRedaction: true,
+          manualRedaction: true,
+          redactionFields: { fieldPaths: [{ path: 'email' }] },
+        },
+        workflowResponse: { nodes: agentWithSteps, connections: DEFAULT_CONNECTIONS },
+        itemsProxy: {
+          Webhook: [{ body: 'hi' }],
+          'HTTP Request': [{ ok: true }],
+          'AI Agent': [
+            {
+              output: 'done',
+              intermediateSteps: [
+                {
+                  action: { tool: 'lookup', toolInput: {} },
+                  observation: { email: 'private@example.com', apiKey: 'sk-secret', city: 'Lisbon' },
+                },
+              ],
+            },
+          ],
+        },
+      });
+      await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const toolSpan = payload.spans.find((span) => span.attributes['gen_ai.tool.name'] === 'lookup');
+      expect(toolSpan?.attributes['gen_ai.tool.call.result']).toBe(
+        '{"email":"[REDACTED]","apiKey":"[REDACTED]","city":"Lisbon"}',
+      );
+    });
+
     it('refuses invalid manual paths before sending a trace', async () => {
       const { mock } = createMockExecuteFunctions({
         params: {
