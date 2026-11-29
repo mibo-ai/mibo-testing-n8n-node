@@ -27,6 +27,8 @@ interface MockOverrides {
   params?: Record<string, unknown>;
   /** Per-run items for nodes that ran more than once; takes precedence over itemsProxy. */
   runsProxy?: Record<string, IDataObject[][]>;
+  // Items per output index of a node's first run; IF false is [[], [item]].
+  outputsProxy?: Record<string, IDataObject[][]>;
   workflowResponse?: { nodes: unknown[]; connections?: Record<string, unknown> };
 }
 
@@ -115,6 +117,12 @@ function createMockExecuteFunctions(overrides: MockOverrides = {}) {
           const run = runs[runIndex ?? runs.length - 1];
           if (!run) throw new Error(`Run ${runIndex} of node ${nodeName} not found`);
           return run.map((json) => ({ json }));
+        }
+        const outputs = overrides.outputsProxy?.[nodeName];
+        if (outputs) {
+          const output = outputs[_outputIndex ?? 0];
+          if (!output || (runIndex ?? 0) > 0) throw new Error(`Node ${nodeName} has no data`);
+          return output.map((json) => ({ json }));
         }
         const items = itemsProxy[nodeName];
         if (!items || (runIndex ?? 0) > 0) throw new Error(`Node ${nodeName} not found`);
@@ -410,6 +418,39 @@ describe('MiboTesting.execute', () => {
       expect(result[0][0].json._miboTrace).toMatchObject({ traceId: 'unknown' });
     });
 
+    describe('Mibo API URL credential', () => {
+      const run = async (credentials: Record<string, unknown>) => {
+        const { mock } = createMockExecuteFunctions({ credentials });
+        return { result: await node.execute.call(mock) };
+      };
+
+      it('uses the default URL when the credential has no value', async () => {
+        await run({ apiKey: 'k', n8nApiKey: 'n', n8nBaseUrl: 'http://localhost:5678/api/v1' });
+        expect(mockSendTrace.mock.calls[0][1]).toBe('https://api.mibo-ai.com');
+        await run({ apiKey: 'k', n8nApiKey: 'n', n8nBaseUrl: 'http://localhost:5678/api/v1', miboUrl: '' });
+        expect(mockSendTrace.mock.calls[1][1]).toBe('https://api.mibo-ai.com');
+      });
+
+      it('sends to a custom URL without a trailing slash and omits the app link', async () => {
+        const { result } = await run({
+          apiKey: 'k',
+          n8nApiKey: 'n',
+          n8nBaseUrl: 'http://localhost:5678/api/v1',
+          miboUrl: ' http://localhost:3001/ ',
+        });
+        expect(mockSendTrace.mock.calls[0][1]).toBe('http://localhost:3001');
+        expect(result[0][0].json._miboTrace).not.toHaveProperty('miboUrl');
+      });
+
+      it('rejects plain http to a non-local host before sending anything', async () => {
+        const { mock } = createMockExecuteFunctions({
+          credentials: { apiKey: 'k', miboUrl: 'http://mibo.example.com' },
+        });
+        await expect(node.execute.call(mock)).rejects.toThrow(/must use https/);
+        expect(mockSendTrace).not.toHaveBeenCalled();
+      });
+    });
+
     it('returns one structured trace summary by default', async () => {
       const { mock } = createMockExecuteFunctions({
         inputItems: [{ json: { message: 'first' } }, { json: { message: 'second' } }],
@@ -681,6 +722,40 @@ describe('MiboTesting.execute', () => {
 
       await expect(node.execute.call(mock)).rejects.toThrow(NodeOperationError);
       expect(mockSendTrace).not.toHaveBeenCalled();
+    });
+
+    it('reports a branching node that ran as executed, whichever output carried the item', async () => {
+      const { mock } = createMockExecuteFunctions({
+        itemsProxy: { Webhook: [{ body: 'data' }], 'AI Agent': [{ output: 'x' }] },
+        outputsProxy: {
+          'HTTP Request': [[], [{ ok: false }]],
+        },
+      });
+      const result = await node.execute.call(mock);
+      const trace = (result[0][0].json._miboTrace as IDataObject).trace as IDataObject;
+
+      expect(trace.nodes).toEqual(
+        expect.arrayContaining([
+          { name: 'HTTP Request', status: 'success', itemsCaptured: 0 },
+        ]),
+      );
+      expect(JSON.stringify(result[0][0].json._miboTrace)).not.toContain('nodes_not_executed');
+    });
+
+    it('reports a node with zero passing items as executed and a node without run data as skipped', async () => {
+      const { mock } = createMockExecuteFunctions({
+        itemsProxy: { Webhook: [{ body: 'data' }] },
+        outputsProxy: { 'HTTP Request': [[]] },
+      });
+      const result = await node.execute.call(mock);
+      const trace = (result[0][0].json._miboTrace as IDataObject).trace as IDataObject;
+
+      expect(trace.nodes).toEqual(
+        expect.arrayContaining([
+          { name: 'HTTP Request', status: 'success', itemsCaptured: 0 },
+          { name: 'AI Agent', status: 'skipped', itemsCaptured: 0 },
+        ]),
+      );
     });
 
     it('returns a structured recommendation for nodes without output', async () => {

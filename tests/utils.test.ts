@@ -3,6 +3,12 @@ import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  MiboTestingApi,
+  MIBO_API_URL_EXPRESSION,
+  MIBO_HTTPS_URL_PATTERN,
+  MIBO_LOOPBACK_HTTP_URL_PATTERN,
+} from '../credentials/MiboTestingApi.credentials';
+import {
   agentsMissingIntermediateSteps,
   buildParentMap,
   buildSubNodeNames,
@@ -11,6 +17,7 @@ import {
   findRequestIdInData,
   isValidUUID,
   normalizeServerUrl,
+  resolveMiboApiUrl,
   safeStringify,
 } from '../nodes/MiboTesting/utils';
 
@@ -228,6 +235,18 @@ describe('fetchWorkflow', () => {
     ).rejects.toMatchObject({ httpCode: '403' });
   });
 
+  it('tells the user the n8n API key was rejected on an auth failure', async () => {
+    const httpRequest = vi.fn(async () => {
+      throw { message: 'Request failed', response: { status: 401, data: { message: 'unauthorized' } } };
+    });
+    await expect(
+      fetchWorkflow(makeNode(httpRequest), 'http://localhost:5678/api/v1', 'key', 'wf-1'),
+    ).rejects.toMatchObject({
+      message: 'n8n rejected the n8n API key',
+      description: expect.stringContaining('workflow:read'),
+    });
+  });
+
   it('keeps the actionable description when the connection is refused', async () => {
     const httpRequest = vi.fn(async () => {
       throw { message: 'connect ECONNREFUSED', code: 'ECONNREFUSED' };
@@ -247,5 +266,96 @@ describe('fetchWorkflow', () => {
     await expect(
       fetchWorkflow(node, 'http://localhost:5678/api/v1', 'key', 'wf-1'),
     ).rejects.toThrow('Unexpected response from n8n API');
+  });
+});
+
+describe('resolveMiboApiUrl', () => {
+  const fakeNode = { getNode: () => ({ name: 'Mibo Testing' }) as INode } as unknown as IExecuteFunctions;
+
+  it.each([undefined, null, '', '   '])('falls back to the default for %j', (value) => {
+    expect(resolveMiboApiUrl(fakeNode, value)).toBe('https://api.mibo-ai.com');
+  });
+
+  it('normalizes whitespace and trailing slashes', () => {
+    expect(resolveMiboApiUrl(fakeNode, ' https://mibo.example.com/// ')).toBe('https://mibo.example.com');
+  });
+
+  it.each(['http://localhost:3001', 'http://127.0.0.1:3001/', 'http://[::1]:3001'])(
+    'allows http for loopback %s',
+    (url) => {
+      expect(resolveMiboApiUrl(fakeNode, url)).toBe(url.replace(/\/$/, ''));
+    },
+  );
+
+  it.each([
+    'http://mibo.example.com',
+    'http://localhost.evil.com',
+    'ftp://mibo.example.com',
+    'mibo.example.com',
+    'https://user:pass@mibo.example.com',
+  ])('rejects %s', (url) => {
+    expect(() => resolveMiboApiUrl(fakeNode, url)).toThrow();
+  });
+
+  it.each([
+    'https://mibo.example.com/?x=1',
+    'https://mibo.example.com#frag',
+    'https://mibo.example.com/v1?',
+    'http://localhost\\@evil.com',
+    'https://mibo.example.com/a b',
+  ])('rejects query, fragment or ambiguous syntax in %s', (url) => {
+    expect(() => resolveMiboApiUrl(fakeNode, url)).toThrow();
+  });
+
+  it('returns the parsed origin and path', () => {
+    expect(resolveMiboApiUrl(fakeNode, 'HTTPS://API.Mibo-AI.com:443/')).toBe('https://api.mibo-ai.com');
+    expect(resolveMiboApiUrl(fakeNode, 'https://mibo.example.com/v1/')).toBe('https://mibo.example.com/v1');
+  });
+
+  it('never echoes the URL in the error', () => {
+    expect(() => resolveMiboApiUrl(fakeNode, 'http://secret-host.example.com')).toThrow(/must use https/);
+    expect(() => resolveMiboApiUrl(fakeNode, 'http://secret-host.example.com')).not.toThrow(/secret-host/);
+  });
+});
+
+describe('credential test base URL rule', () => {
+  // The credential test expression embeds these patterns; n8n expressions cannot call new URL.
+  const accepted = (value: string) =>
+    MIBO_HTTPS_URL_PATTERN.test(value) || MIBO_LOOPBACK_HTTP_URL_PATTERN.test(value);
+
+  it.each([
+    'https://api.mibo-ai.com',
+    'https://mibo.example.com/v1',
+    'http://localhost:3001',
+    'http://127.0.0.1:3001/v1',
+    'http://[::1]:3001',
+  ])('accepts %s', (value) => {
+    expect(accepted(value)).toBe(true);
+  });
+
+  it.each([
+    'http://mibo.example.com',
+    'http://localhost.evil.com',
+    'http://localhost@evil.com',
+    'https://user:pw@mibo.example.com',
+    'https://mibo.example.com/?x=1',
+    'https://mibo.example.com#f',
+    'https://mibo.example.com\\@evil.com',
+    'ftp://mibo.example.com',
+    'mibo.example.com',
+  ])('rejects %s', (value) => {
+    expect(accepted(value)).toBe(false);
+  });
+
+  it('embeds both patterns in the credential test expression and falls back to an unrequestable URL', () => {
+    expect(MIBO_API_URL_EXPRESSION).toContain(MIBO_HTTPS_URL_PATTERN.source);
+    expect(MIBO_API_URL_EXPRESSION).toContain(MIBO_LOOPBACK_HTTP_URL_PATTERN.source);
+    expect(MIBO_API_URL_EXPRESSION).toContain("'https://invalid.invalid'");
+  });
+
+  it('is wired into the credential test request, which does not follow redirects', () => {
+    const { request } = new MiboTestingApi().test;
+    expect(request.baseURL).toBe(MIBO_API_URL_EXPRESSION);
+    expect(request.disableFollowRedirect).toBe(true);
   });
 });

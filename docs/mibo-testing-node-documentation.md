@@ -2,7 +2,7 @@
 
 The Mibo Testing node captures every executed node in your n8n workflow and POSTs them as a canonical OTEL-shaped trace to the Mibo Testing API. By default, it returns one focused `_miboTrace` summary; enable **Include Input Data in Output** to append that summary to every original input item instead.
 
-Trace processing is hosted by Mibo Testing, including for self-hosted n8n deployments. The node captures and protects observations; Mibo owns storage, assertions, pass/fail evaluation, trace-grounded test creation, and result history.
+Trace processing is done by the Mibo API, hosted by Mibo Testing by default, including for self-hosted n8n deployments. The node captures and protects observations; Mibo owns storage, assertions, pass/fail evaluation, trace-grounded test creation, and result history.
 
 ## Quick start
 
@@ -33,6 +33,7 @@ Credential type: **Mibo Testing API**.
 | Field | Required | Description |
 |-------|----------|-------------|
 | **API Key** | Yes | Your Mibo Testing API key. Find it in the Mibo dashboard under **Settings → API Keys**. |
+| **Mibo API URL** | No | Optional. Keep the default (`https://api.mibo-ai.com`) unless Mibo support gives you another URL. Your API key is sent to this URL, so it must use `https` (plain `http` is accepted only for `localhost`) and must not contain a query or fragment. |
 | **n8n API Key** | No | n8n API key with the `workflow:read` scope. Enables automatic node discovery via the n8n REST API — works on both n8n Cloud and self-hosted. Create one in n8n: **Settings → API → Create an API Key**. |
 | **n8n API URL** | No | URL of your n8n instance's REST API. Defaults to `http://localhost:5678/api/v1`, which works for most setups since the node runs inside n8n itself. Change only for n8n Cloud or custom deployments. |
 
@@ -211,6 +212,8 @@ The node returns one structured `_miboTrace` summary by default without repeatin
   }
 }
 ```
+
+`miboUrl` is present only when the credential uses the default Mibo API URL.
 
 Turn on **Include Input Data in Output** to append that summary to every original input item instead.
 

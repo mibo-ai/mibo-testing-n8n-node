@@ -39,7 +39,7 @@ import {
   buildToolNodeNames,
   findRequestIdInData,
   isValidUUID,
-  normalizeServerUrl,
+  resolveMiboApiUrl,
   resolveWorkflow,
 } from './utils';
 
@@ -55,6 +55,18 @@ function readAllRuns(proxy: ItemsProxy, nodeName: string): INodeExecutionData[] 
     } catch {
       return all;
     }
+  }
+}
+
+// IF, Switch and Filter put items on one output index (IF true is 0, false is 1) and leave
+// the others as empty arrays. A node that ran therefore has run data on output 0 even when it
+// holds no items. n8n throws only when the node has no run data.
+function nodeHasRunData(proxy: ItemsProxy, nodeName: string): boolean {
+  try {
+    proxy.$items(nodeName, 0, 0);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -316,6 +328,7 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
         'Open the Mibo Testing credential and paste the API key from your Mibo workspace settings.',
     });
   }
+  const serverUrl = resolveMiboApiUrl(this, credentials.miboUrl);
   const workflowData = this.getWorkflow();
   const workflowId = workflowData.id || 'unknown';
   const workflowName = workflowData.name || 'Unnamed Workflow';
@@ -425,6 +438,10 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
       } catch {
         // node not reachable in this execution branch — fall through below
       }
+      if (!captured && nodeHasRunData(proxy, nodeName)) {
+        sources.push({ nodeName, type, status: 'success', items: [], parameters });
+        captured = true;
+      }
     }
 
     if (!captured) {
@@ -477,7 +494,6 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
   // Distinct from an agent that simply didn't call a tool this run.
   const agentsNeedingSteps = agentsMissingIntermediateSteps(connections, workflowNodes);
 
-  const serverUrl = normalizeServerUrl(DEFAULT_SERVER_URL);
   const timeout = (options.timeout || DEFAULT_TIMEOUT_SECONDS) * 1000;
 
   const payloadSize = calculatePayloadSize(tracePayload);
@@ -543,8 +559,9 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
       },
       redaction: summary as unknown as IDataObject,
       recommendations,
-      miboUrl: MIBO_APP_URL,
     };
+    // The app URL points at the default Mibo, so it is wrong for any other API URL.
+    if (serverUrl === DEFAULT_SERVER_URL) traceInfo.miboUrl = MIBO_APP_URL;
 
     if (includeInputData) {
       for (let i = 0; i < items.length; i++) {

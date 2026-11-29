@@ -86,6 +86,8 @@ export async function sendTrace(
     body: payload,
     json: true,
     returnFullResponse: true,
+    // A redirect would forward x-api-key to wherever it points; a 3xx surfaces as an error instead.
+    disableFollowRedirect: true,
     timeout,
   });
 }
