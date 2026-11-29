@@ -7,9 +7,10 @@ import {
   buildCanonicalTracePayload,
   buildMetadata,
   extractToolCalls,
+  resolveModelIdentities,
   resolveHttpResponseStatus,
 } from '../nodes/MiboTesting/builders';
-import type { SpanSource } from '../nodes/MiboTesting/types';
+import type { SpanSource, WorkflowConnections } from '../nodes/MiboTesting/types';
 
 const mockNode = {
   getNode: () => ({ name: 'Test Node' }) as INode,
@@ -530,5 +531,118 @@ describe('extractToolCalls', () => {
       items: [{ ok: true }],
     };
     expect(extractToolCalls([skipped, plain])).toEqual([]);
+  });
+});
+
+describe('resolveModelIdentities', () => {
+  const agentType = '@n8n/n8n-nodes-langchain.agent';
+  const wire = (...models: string[]): WorkflowConnections =>
+    Object.fromEntries(
+      models.map((name) => [name, { ai_languageModel: [[{ node: 'Agent', type: 'ai_languageModel' }]] }]),
+    );
+  const agent = (items: SpanSource['items'] = [{ output: 'hi' }]): SpanSource => ({
+    nodeName: 'Agent',
+    type: agentType,
+    status: 'success',
+    items,
+  });
+  const model = (nodeName: string, parameters?: SpanSource['parameters']): SpanSource => ({
+    nodeName,
+    type: '@n8n/n8n-nodes-langchain.lmChatOpenAi',
+    status: 'success',
+    items: [],
+    parameters,
+  });
+
+  it.each([
+    ['model.value', { model: { __rl: true, mode: 'list', value: 'gpt-4o-mini' } }, 'gpt-4o-mini'],
+    ['model string', { model: 'claude-sonnet-4' }, 'claude-sonnet-4'],
+    ['modelName', { modelName: 'models/gemini-2.0-flash' }, 'models/gemini-2.0-flash'],
+  ])('reads a literal from %s', (_shape, parameters, expected) => {
+    const identities = resolveModelIdentities([agent(), model('LM', parameters)], wire('LM'));
+    expect(identities.get('LM')).toBe(expected);
+  });
+
+  it.each([
+    ['an expression', { model: '={{ $json.model }}' }],
+    ['a masked value', { model: '[REDACTED]' }],
+    ['an empty value', { model: { value: '' } }],
+    ['a masked model beside a literal modelName', { model: '[REDACTED]', modelName: 'leak' }],
+    ['an expression beside a literal modelName', { model: '={{ $json.m }}', modelName: 'other' }],
+  ])('emits nothing for %s', (_case, parameters) => {
+    expect(resolveModelIdentities([agent(), model('LM', parameters)], wire('LM')).size).toBe(0);
+  });
+
+  it('emits nothing when two models are wired to the consumer', () => {
+    const sources = [
+      agent(),
+      model('LM A', { model: 'gpt-4o' }),
+      model('LM B', { model: 'gpt-4o-mini' }),
+    ];
+    expect(resolveModelIdentities(sources, wire('LM A', 'LM B')).size).toBe(0);
+  });
+
+  it('emits nothing for the whole trace when one captured consumer cannot resolve', () => {
+    const connections: WorkflowConnections = {
+      'LM A': { ai_languageModel: [[{ node: 'Agent', type: 'ai_languageModel' }]] },
+      'LM B': { ai_languageModel: [[{ node: 'Agent B', type: 'ai_languageModel' }]] },
+    };
+    const agentB: SpanSource = { ...agent(), nodeName: 'Agent B' };
+    const sources = [
+      agent(),
+      agentB,
+      model('LM A', { model: 'gpt-4o' }),
+      model('LM B', { model: '={{ $json.m }}' }),
+    ];
+    expect(resolveModelIdentities(sources, connections).size).toBe(0);
+  });
+
+  it('emits nothing for a model selector wired to several models', () => {
+    const connections: WorkflowConnections = {
+      'LM A': { ai_languageModel: [[{ node: 'Selector', type: 'ai_languageModel' }]] },
+      'LM B': { ai_languageModel: [[{ node: 'Selector', type: 'ai_languageModel' }]] },
+      Selector: { ai_languageModel: [[{ node: 'Agent', type: 'ai_languageModel' }]] },
+    };
+    const sources = [
+      agent(),
+      model('Selector', {}),
+      model('LM A', { model: 'gpt-4o' }),
+      model('LM B', { model: 'gpt-4o-mini' }),
+    ];
+    expect(resolveModelIdentities(sources, connections).size).toBe(0);
+  });
+
+  it('resolves a model shared by two captured agents once', () => {
+    const connections: WorkflowConnections = {
+      LM: {
+        ai_languageModel: [
+          [
+            { node: 'Agent', type: 'ai_languageModel' },
+            { node: 'Agent B', type: 'ai_languageModel' },
+          ],
+        ],
+      },
+    };
+    const sources = [agent(), { ...agent(), nodeName: 'Agent B' }, model('LM', { model: 'gpt-4o' })];
+    expect([...resolveModelIdentities(sources, connections)]).toEqual([['LM', 'gpt-4o']]);
+  });
+
+  it('emits nothing when the consumer captured no output', () => {
+    const sources = [agent([]), model('LM', { model: 'gpt-4o' })];
+    expect(resolveModelIdentities(sources, wire('LM')).size).toBe(0);
+  });
+
+  it('adds the chat operation and request model to the model span only', () => {
+    const sources = [agent(), model('LM', { model: 'gpt-4o' })];
+    const identities = resolveModelIdentities(sources, wire('LM'));
+    const spans = buildCanonicalTracePayload(sources, 'wf', {}, '', {}, [], undefined, identities)
+      .spans;
+    expect(spans.find((s) => s.name === 'LM')?.attributes).toMatchObject({
+      'gen_ai.operation.name': 'chat',
+      'gen_ai.request.model': 'gpt-4o',
+    });
+    expect(spans.find((s) => s.name === 'Agent')?.attributes).not.toHaveProperty(
+      'gen_ai.request.model',
+    );
   });
 });

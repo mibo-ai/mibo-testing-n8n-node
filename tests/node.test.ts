@@ -610,6 +610,27 @@ describe('MiboTesting.execute', () => {
       );
     });
 
+    it('never emits a manually redacted model as the request model', async () => {
+      const nodes = DEFAULT_WORKFLOW_NODES.map((n) =>
+        n.name === 'Google Gemini Chat Model' ? { ...n, parameters: { model: 'gemini-secret-model' } } : n,
+      );
+      const { mock } = createMockExecuteFunctions({
+        params: {
+          automaticRedaction: false,
+          manualRedaction: true,
+          redactionFields: { fieldPaths: [{ path: 'model' }] },
+        },
+        workflowResponse: { nodes, connections: DEFAULT_CONNECTIONS },
+      });
+      await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const modelSpan = payload.spans.find((span) => span.name === 'Google Gemini Chat Model');
+      expect(modelSpan).toBeDefined();
+      expect(modelSpan?.attributes).not.toHaveProperty('gen_ai.request.model');
+      expect(modelSpan?.attributes).not.toHaveProperty('gen_ai.operation.name');
+    });
+
     it('refuses invalid manual paths before sending a trace', async () => {
       const { mock } = createMockExecuteFunctions({
         params: {

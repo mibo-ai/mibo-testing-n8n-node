@@ -9,6 +9,7 @@ import type {
 import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 import {
   buildCanonicalTracePayload,
+  resolveModelIdentities,
   buildMetadata,
   extractToolCalls,
   resolveHttpResponseStatus,
@@ -461,6 +462,7 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
     parentMap,
     toolCalls,
     httpResponseStatus,
+    resolveModelIdentities(redactedSources, connections),
   );
 
   // Agents that have tools wired but won't expose them (returnIntermediateSteps off).
