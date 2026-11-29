@@ -249,7 +249,11 @@ function redactEmbeddedJson(
   return JSON.stringify(result.value);
 }
 
-function redactObservations(item: IDataObject, policy: RedactionPolicy, counter: { matches: number }) {
+function redactObservations(
+  item: IDataObject,
+  policy: RedactionPolicy,
+  counter: { matches: number },
+) {
   const steps = item.intermediateSteps;
   if (!Array.isArray(steps)) return item;
   return {
