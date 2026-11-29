@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { IDataObject, IExecuteFunctions } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
+import { INTERMEDIATE_STEPS_NODE_TYPES } from './constants';
 import type {
   CanonicalSpan,
   CanonicalTracePayload,
@@ -9,7 +10,6 @@ import type {
   ToolCall,
   WorkflowNode,
 } from './types';
-import { INTERMEDIATE_STEPS_NODE_TYPES } from './constants';
 import { safeStringify } from './utils';
 
 export function buildMetadata(
@@ -183,14 +183,26 @@ function resolveToolArguments(action: IDataObject): unknown {
  */
 export function extractToolCalls(sources: SpanSource[]): ToolCall[] {
   const calls: ToolCall[] = [];
+  // Downstream nodes such as Merge, Loop Over Items or Set pass an agent's
+  // `intermediateSteps` along unchanged. Agent nodes are read first, with every run kept,
+  // and a copy elsewhere is recognised by identical steps. Steps no agent in this
+  // workflow produced, such as those of a sub-workflow agent, still count.
+  const isOwner = (source: SpanSource) => INTERMEDIATE_STEPS_NODE_TYPES.includes(source.type);
+  const agentRuns = new Set<string>();
+  for (const source of sources) {
+    if (source.status !== 'success' || !isOwner(source)) continue;
+    for (const item of source.items) {
+      if (Array.isArray(item.intermediateSteps))
+        agentRuns.add(safeStringify(item.intermediateSteps));
+    }
+  }
   for (const source of sources) {
     if (source.status !== 'success') continue;
-    // Downstream nodes such as Merge, Loop Over Items or Set pass the agent's
-    // `intermediateSteps` along; counting them again would duplicate every call.
-    if (!INTERMEDIATE_STEPS_NODE_TYPES.includes(source.type)) continue;
+    const owner = isOwner(source);
     for (const item of source.items) {
       const steps = item.intermediateSteps;
       if (!Array.isArray(steps)) continue;
+      if (!owner && agentRuns.has(safeStringify(steps))) continue;
       for (const step of steps) {
         const action = (step as IDataObject)?.action as IDataObject | undefined;
         const tool = action?.tool;

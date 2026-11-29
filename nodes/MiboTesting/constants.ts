@@ -17,12 +17,7 @@ export const AUTO_EXCLUDED_NODE_TYPES = [
   'n8n-nodes-base.manualTrigger',
 ];
 
-/** Node types whose output owns the real `intermediateSteps` of a tool-calling run. */
-export const INTERMEDIATE_STEPS_NODE_TYPES = [
-  '@n8n/n8n-nodes-langchain.agent',
-  '@n8n/n8n-nodes-langchain.agentTool',
-  '@n8n/n8n-nodes-langchain.openAiAssistant',
-];
+export const INTERMEDIATE_STEPS_NODE_TYPES = ['@n8n/n8n-nodes-langchain.agent'];
 
 export const ERROR_CODES = {
   UNAUTHORIZED:

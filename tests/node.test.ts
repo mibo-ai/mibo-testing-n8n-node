@@ -106,9 +106,9 @@ function createMockExecuteFunctions(overrides: MockOverrides = {}) {
     getWorkflow: vi.fn(() => ({ id: 'wf-123', name: 'Test Workflow' })),
     getWorkflowDataProxy: vi.fn(() => ({
       $node: {},
-      $items: (nodeName: string) => {
+      $items: (nodeName: string, _outputIndex?: number, runIndex?: number) => {
         const items = itemsProxy[nodeName];
-        if (!items) throw new Error(`Node ${nodeName} not found`);
+        if (!items || (runIndex ?? 0) > 0) throw new Error(`Node ${nodeName} not found`);
         return items.map((json) => ({ json }));
       },
     })),
