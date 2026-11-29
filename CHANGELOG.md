@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.3](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.0.2...n8n-nodes-mibo-testing-v2.0.3) (2026-11-29)
+
+
+### Bug Fixes
+
+* **node:** add Capture Trace operation for resource/operation pattern ([#18](https://github.com/mibo-ai/mibo-testing-n8n-node/issues/18)) ([4dbd563](https://github.com/mibo-ai/mibo-testing-n8n-node/commit/4dbd563ad644ff7d6dac6ae55d6db607d236157b))
+
 ## [2.0.2](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.0.1...n8n-nodes-mibo-testing-v2.0.2) (2026-11-25)
 
 
