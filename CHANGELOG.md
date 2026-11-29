@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.4](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.0.3...n8n-nodes-mibo-testing-v2.0.4) (2026-11-29)
+
+
+### Bug Fixes
+
+* **node:** read tool calls from agent nodes only ([#21](https://github.com/mibo-ai/mibo-testing-n8n-node/issues/21)) ([f493989](https://github.com/mibo-ai/mibo-testing-n8n-node/commit/f49398951dfe73c766e0aa0457d907404f1512d6))
+
 ## [2.0.3](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.0.2...n8n-nodes-mibo-testing-v2.0.3) (2026-11-29)
 
 
