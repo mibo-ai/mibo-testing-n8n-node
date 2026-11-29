@@ -25,6 +25,7 @@ import {
   calculatePayloadSize,
   formatBytes,
   getPayloadSizeWarning,
+  isPlanLimitError,
   parseErrorResponse,
   sendTrace,
 } from './mibo-client';
@@ -268,31 +269,38 @@ export class MiboTesting implements INodeType {
       return await runExecute.call(this);
     } catch (error: unknown) {
       // Tracing is observability: when the user chose Continue, no Mibo failure may stop the workflow.
-      const items = this.getInputData();
-      const traceInfo: IDataObject = {
-        sent: false,
-        error: error instanceof Error ? error.message : parseErrorResponse(error),
-        timestamp: new Date().toISOString(),
-      };
-      const options = this.getNodeParameter('options', 0, {}) as NodeOptions;
-      if (options.includeInputData) {
-        return [
-          items.map((item, i) => ({
-            json: { ...item.json, _miboTrace: traceInfo },
-            pairedItem: { item: i },
-          })),
-        ];
-      }
-      return [
-        [
-          {
-            json: { _miboTrace: traceInfo },
-            pairedItem: items.map((_, item) => ({ item })),
-          },
-        ],
-      ];
+      return notSentOutput.call(
+        this,
+        error instanceof Error ? error.message : parseErrorResponse(error),
+      );
     }
   }
+}
+
+function notSentOutput(this: IExecuteFunctions, message: string): INodeExecutionData[][] {
+  const items = this.getInputData();
+  const traceInfo: IDataObject = {
+    sent: false,
+    error: message,
+    timestamp: new Date().toISOString(),
+  };
+  const options = this.getNodeParameter('options', 0, {}) as NodeOptions;
+  if (options.includeInputData) {
+    return [
+      items.map((item, i) => ({
+        json: { ...item.json, _miboTrace: traceInfo },
+        pairedItem: { item: i },
+      })),
+    ];
+  }
+  return [
+    [
+      {
+        json: { _miboTrace: traceInfo },
+        pairedItem: items.map((_, item) => ({ item })),
+      },
+    ],
+  ];
 }
 
 async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
@@ -555,6 +563,8 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
       });
     }
   } catch (error: unknown) {
+    // A plan limit is a billing state, not a fault: the user's workflow must finish under any On Error setting.
+    if (isPlanLimitError(error)) return notSentOutput.call(this, parseErrorResponse(error));
     const errorMessage = parseErrorResponse(error);
     const isPayloadTooLarge = errorMessage.toLowerCase().includes('too large');
     throw new NodeApiError(this.getNode(), error as JsonObject, {

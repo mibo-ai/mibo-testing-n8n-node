@@ -1,5 +1,5 @@
 import type { IDataObject, IExecuteFunctions, IHttpRequestMethods } from 'n8n-workflow';
-import { ERROR_CODES, MAX_PAYLOAD_SIZE_MB } from './constants';
+import { ERROR_CODES, MAX_PAYLOAD_SIZE_MB, NON_FATAL_LIMIT_CODES } from './constants';
 import type { CanonicalTracePayload, MiboErrorResponse, MiboSuccessResponse } from './types';
 
 export function parseErrorResponse(error: unknown): string {
@@ -37,6 +37,11 @@ export function parseErrorResponse(error: unknown): string {
   }
 
   return err.message || 'Unknown response while sending the trace';
+}
+
+export function isPlanLimitError(error: unknown): boolean {
+  const code = (error as { response?: { data?: MiboErrorResponse } }).response?.data?.error?.code;
+  return typeof code === 'string' && NON_FATAL_LIMIT_CODES.includes(code);
 }
 
 export function calculatePayloadSize(payload: CanonicalTracePayload): number {
