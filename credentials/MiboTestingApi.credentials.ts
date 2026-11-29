@@ -23,6 +23,15 @@ export class MiboTestingApi implements ICredentialType {
         'Your Mibo Testing API key. You can find this in your Mibo Testing dashboard under Settings > API Keys.',
     },
     {
+      displayName: 'Mibo API URL',
+      name: 'miboUrl',
+      type: 'string',
+      default: 'https://api.mibo-ai.com',
+      placeholder: 'https://api.mibo-ai.com',
+      description:
+        'Leave the default unless Mibo support gives you a different URL. Your Mibo API key is sent to this URL, so only enter an address you trust. Must be https, or http for localhost.',
+    },
+    {
       displayName: 'n8n API Key (Optional)',
       name: 'n8nApiKey',
       type: 'string',
@@ -53,7 +62,8 @@ export class MiboTestingApi implements ICredentialType {
 
   test: ICredentialTestRequest = {
     request: {
-      baseURL: 'https://api.mibo-ai.com',
+      baseURL:
+        "={{($credentials.miboUrl || 'https://api.mibo-ai.com').trim().replace(/\\/+$/, '')}}",
       url: '/health',
       method: 'GET',
     },

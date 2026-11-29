@@ -11,6 +11,7 @@ import {
   findRequestIdInData,
   isValidUUID,
   normalizeServerUrl,
+  resolveMiboApiUrl,
   safeStringify,
 } from '../nodes/MiboTesting/utils';
 
@@ -247,5 +248,39 @@ describe('fetchWorkflow', () => {
     await expect(
       fetchWorkflow(node, 'http://localhost:5678/api/v1', 'key', 'wf-1'),
     ).rejects.toThrow('Unexpected response from n8n API');
+  });
+});
+
+describe('resolveMiboApiUrl', () => {
+  const fakeNode = { getNode: () => ({ name: 'Mibo Testing' }) as INode } as unknown as IExecuteFunctions;
+
+  it.each([undefined, null, '', '   '])('falls back to the default for %j', (value) => {
+    expect(resolveMiboApiUrl(fakeNode, value)).toBe('https://api.mibo-ai.com');
+  });
+
+  it('normalizes whitespace and trailing slashes', () => {
+    expect(resolveMiboApiUrl(fakeNode, ' https://mibo.example.com/// ')).toBe('https://mibo.example.com');
+  });
+
+  it.each(['http://localhost:3001', 'http://127.0.0.1:3001/', 'http://[::1]:3001'])(
+    'allows http for loopback %s',
+    (url) => {
+      expect(resolveMiboApiUrl(fakeNode, url)).toBe(url.replace(/\/$/, ''));
+    },
+  );
+
+  it.each([
+    'http://mibo.example.com',
+    'http://localhost.evil.com',
+    'ftp://mibo.example.com',
+    'mibo.example.com',
+    'https://user:pass@mibo.example.com',
+  ])('rejects %s', (url) => {
+    expect(() => resolveMiboApiUrl(fakeNode, url)).toThrow();
+  });
+
+  it('never echoes the URL in the error', () => {
+    expect(() => resolveMiboApiUrl(fakeNode, 'http://secret-host.example.com')).toThrow(/must use https/);
+    expect(() => resolveMiboApiUrl(fakeNode, 'http://secret-host.example.com')).not.toThrow(/secret-host/);
   });
 });

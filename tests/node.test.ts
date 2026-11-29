@@ -410,6 +410,39 @@ describe('MiboTesting.execute', () => {
       expect(result[0][0].json._miboTrace).toMatchObject({ traceId: 'unknown' });
     });
 
+    describe('Mibo API URL credential', () => {
+      const run = async (credentials: Record<string, unknown>) => {
+        const { mock } = createMockExecuteFunctions({ credentials });
+        return { result: await node.execute.call(mock) };
+      };
+
+      it('uses the default URL when the credential has no value', async () => {
+        await run({ apiKey: 'k', n8nApiKey: 'n', n8nBaseUrl: 'http://localhost:5678/api/v1' });
+        expect(mockSendTrace.mock.calls[0][1]).toBe('https://api.mibo-ai.com');
+        await run({ apiKey: 'k', n8nApiKey: 'n', n8nBaseUrl: 'http://localhost:5678/api/v1', miboUrl: '' });
+        expect(mockSendTrace.mock.calls[1][1]).toBe('https://api.mibo-ai.com');
+      });
+
+      it('sends to a custom URL without a trailing slash and omits the app link', async () => {
+        const { result } = await run({
+          apiKey: 'k',
+          n8nApiKey: 'n',
+          n8nBaseUrl: 'http://localhost:5678/api/v1',
+          miboUrl: ' http://localhost:3001/ ',
+        });
+        expect(mockSendTrace.mock.calls[0][1]).toBe('http://localhost:3001');
+        expect(result[0][0].json._miboTrace).not.toHaveProperty('miboUrl');
+      });
+
+      it('rejects plain http to a non-local host before sending anything', async () => {
+        const { mock } = createMockExecuteFunctions({
+          credentials: { apiKey: 'k', miboUrl: 'http://mibo.example.com' },
+        });
+        await expect(node.execute.call(mock)).rejects.toThrow(/must use https/);
+        expect(mockSendTrace).not.toHaveBeenCalled();
+      });
+    });
+
     it('returns one structured trace summary by default', async () => {
       const { mock } = createMockExecuteFunctions({
         inputItems: [{ json: { message: 'first' } }, { json: { message: 'second' } }],
