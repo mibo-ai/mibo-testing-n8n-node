@@ -20,6 +20,7 @@ import {
   DEFAULT_TIMEOUT_SECONDS,
   DOCS_URL,
   INTERMEDIATE_STEPS_NODE_TYPES,
+  MAX_PAYLOAD_SIZE_MB,
   MIBO_APP_URL,
 } from './constants';
 import {
@@ -479,16 +480,29 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
   const toolCalls = extractToolCalls(redactedSources);
   const httpResponseStatus = resolveHttpResponseStatus(workflowNodes, parentMap, selfNodeName);
 
-  const tracePayload = buildCanonicalTracePayload(
-    redactedSources,
-    workflowId,
-    redactedMetadata,
-    platformId,
-    parentMap,
-    toolCalls,
-    httpResponseStatus,
-    resolveModelIdentities(redactedSources, connections),
-  );
+  const buildPayload = (calls: typeof toolCalls) =>
+    buildCanonicalTracePayload(
+      redactedSources,
+      workflowId,
+      redactedMetadata,
+      platformId,
+      parentMap,
+      calls,
+      httpResponseStatus,
+      resolveModelIdentities(redactedSources, connections),
+    );
+  let tracePayload = buildPayload(toolCalls);
+  // A tool result repeats text the agent output already carries, so a large result can push an
+  // otherwise acceptable trace over the size limit. The results are dropped before the trace is.
+  if (calculatePayloadSize(tracePayload) > MAX_PAYLOAD_SIZE_MB * 1024 * 1024) {
+    tracePayload = buildPayload(
+      toolCalls.map(({ name, arguments: args, agentNodeName }) => ({
+        name,
+        arguments: args,
+        agentNodeName,
+      })),
+    );
+  }
 
   // Agents that have tools wired but won't expose them (returnIntermediateSteps off).
   // Distinct from an agent that simply didn't call a tool this run.

@@ -731,6 +731,38 @@ describe('MiboTesting.execute', () => {
       expect(result).not.toContain('sk-secret');
     });
 
+    it('drops tool results rather than the whole trace when they push the payload over the size limit', async () => {
+      const agentWithSteps = DEFAULT_WORKFLOW_NODES.map((n) =>
+        n.name === 'AI Agent'
+          ? { ...n, parameters: { options: { returnIntermediateSteps: true } } }
+          : n,
+      );
+      const { mock } = createMockExecuteFunctions({
+        workflowResponse: { nodes: agentWithSteps, connections: DEFAULT_CONNECTIONS },
+        itemsProxy: {
+          Webhook: [{ body: 'hi' }],
+          'HTTP Request': [{ ok: true }],
+          'AI Agent': [
+            {
+              output: 'done',
+              intermediateSteps: [
+                {
+                  action: { tool: 'lookup', toolInput: {} },
+                  observation: 'x'.repeat(6 * 1024 * 1024),
+                },
+              ],
+            },
+          ],
+        },
+      });
+      await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const toolSpan = payload.spans.find((span) => span.attributes['gen_ai.tool.name'] === 'lookup');
+      expect(toolSpan).toBeDefined();
+      expect(toolSpan?.attributes['gen_ai.tool.call.result']).toBeUndefined();
+    });
+
     it('never emits a manually redacted model as the request model', async () => {
       const nodes = DEFAULT_WORKFLOW_NODES.map((n) =>
         n.name === 'Google Gemini Chat Model' ? { ...n, parameters: { model: 'gemini-secret-model' } } : n,
