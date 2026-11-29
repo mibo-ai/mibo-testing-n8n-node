@@ -37,7 +37,7 @@ import {
   buildToolNodeNames,
   findRequestIdInData,
   isValidUUID,
-  normalizeServerUrl,
+  resolveMiboApiUrl,
   resolveWorkflow,
 } from './utils';
 
@@ -319,6 +319,7 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
         'Open the Mibo Testing credential and paste the API key from your Mibo workspace settings.',
     });
   }
+  const serverUrl = resolveMiboApiUrl(this, credentials.miboUrl);
   const workflowData = this.getWorkflow();
   const workflowId = workflowData.id || 'unknown';
   const workflowName = workflowData.name || 'Unnamed Workflow';
@@ -483,7 +484,6 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
   // Distinct from an agent that simply didn't call a tool this run.
   const agentsNeedingSteps = agentsMissingIntermediateSteps(connections, workflowNodes);
 
-  const serverUrl = normalizeServerUrl(DEFAULT_SERVER_URL);
   const timeout = (options.timeout || DEFAULT_TIMEOUT_SECONDS) * 1000;
 
   const payloadSize = calculatePayloadSize(tracePayload);
@@ -549,8 +549,9 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
       },
       redaction: summary as unknown as IDataObject,
       recommendations,
-      miboUrl: MIBO_APP_URL,
     };
+    // The app URL points at the default Mibo, so it is wrong for any other API URL.
+    if (serverUrl === DEFAULT_SERVER_URL) traceInfo.miboUrl = MIBO_APP_URL;
 
     if (includeInputData) {
       for (let i = 0; i < items.length; i++) {

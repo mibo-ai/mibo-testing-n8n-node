@@ -6,6 +6,16 @@ import type {
   INodeProperties,
 } from 'n8n-workflow';
 
+// The declarative credential test runs on save and sends the API key, so the https rule is
+// enforced here too. n8n expressions cannot call `new URL`, hence the regexes. A value that fails
+// resolves to a base URL with no scheme, which cannot be requested. Keep in sync with
+// resolveMiboApiUrl in nodes/MiboTesting/utils.ts.
+export const MIBO_HTTPS_URL_PATTERN = /^https:\/\/[^\s/?#@\\]+(\/[^\s?#\\]*)?$/i;
+export const MIBO_LOOPBACK_HTTP_URL_PATTERN =
+  /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/[^\s?#\\]*)?$/i;
+
+export const MIBO_API_URL_EXPRESSION = `={{(function (v) { return /${MIBO_HTTPS_URL_PATTERN.source}/i.test(v) || /${MIBO_LOOPBACK_HTTP_URL_PATTERN.source}/i.test(v) ? v : 'https://invalid.invalid'; })(String($credentials.miboUrl || 'https://api.mibo-ai.com').trim().replace(/\\/+$/, ''))}}`;
+
 export class MiboTestingApi implements ICredentialType {
   name = 'miboTestingApi';
   displayName = 'Mibo Testing API';
@@ -21,6 +31,15 @@ export class MiboTestingApi implements ICredentialType {
       required: true,
       description:
         'Your Mibo Testing API key. You can find this in your Mibo Testing dashboard under Settings > API Keys.',
+    },
+    {
+      displayName: 'Mibo API URL',
+      name: 'miboUrl',
+      type: 'string',
+      default: 'https://api.mibo-ai.com',
+      placeholder: 'e.g. https://api.mibo-ai.com',
+      description:
+        'Leave the default unless Mibo support gives you a different URL. Your Mibo API key is sent to this URL, so only enter an address you trust. Must be https, or http for localhost.',
     },
     {
       displayName: 'n8n API Key (Optional)',
@@ -53,7 +72,9 @@ export class MiboTestingApi implements ICredentialType {
 
   test: ICredentialTestRequest = {
     request: {
-      baseURL: 'https://api.mibo-ai.com',
+      baseURL: MIBO_API_URL_EXPRESSION,
+      // A redirect would forward x-api-key to wherever it points.
+      disableFollowRedirect: true,
       url: '/health',
       method: 'GET',
     },

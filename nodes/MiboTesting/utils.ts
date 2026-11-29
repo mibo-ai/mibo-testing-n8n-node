@@ -1,6 +1,6 @@
 import type { IDataObject, IExecuteFunctions, INodeExecutionData, JsonObject } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
-import { DOCS_URL, UUID_REGEX } from './constants';
+import { DEFAULT_SERVER_URL, DOCS_URL, UUID_REGEX } from './constants';
 import type { FetchedWorkflow, WorkflowConnections, WorkflowNode } from './types';
 
 export function isValidUUID(value: string): boolean {
@@ -21,6 +21,46 @@ export function safeStringify(value: unknown): string {
 
 export function normalizeServerUrl(url: string): string {
   return url.trim().replace(/\/+$/, '');
+}
+
+const MIBO_API_URL_HINT =
+  'Open the Mibo Testing credential and clear Mibo API URL, or enter the https URL Mibo support gave you.';
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Resolves the Mibo API URL from the credential value. An empty value means the default.
+ * The API key travels to this URL, so plain http is accepted only for loopback hosts.
+ * Throws a NodeOperationError with a fixed message; the URL itself is never echoed.
+ */
+export function resolveMiboApiUrl(node: IExecuteFunctions, credentialValue: unknown): string {
+  const raw = typeof credentialValue === 'string' ? normalizeServerUrl(credentialValue) : '';
+  if (!raw) return normalizeServerUrl(DEFAULT_SERVER_URL);
+
+  const reject = (message: string): never => {
+    throw new NodeOperationError(node.getNode(), message, { description: MIBO_API_URL_HINT });
+  };
+
+  // Backslashes and whitespace are parsed differently by URL and by HTTP clients.
+  if (/[\s\\]/.test(raw)) reject("The 'Mibo API URL' is not a valid URL.");
+
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return reject("The 'Mibo API URL' is not a valid URL.");
+  }
+
+  const isLoopback = LOOPBACK_HOSTS.has(parsed.hostname);
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) {
+    reject("The 'Mibo API URL' must use https. Plain http is allowed only for localhost.");
+  }
+  if (parsed.username || parsed.password) {
+    reject("The 'Mibo API URL' must not contain a username or password.");
+  }
+  if (parsed.search || parsed.hash || raw.includes('?') || raw.includes('#')) {
+    reject("The 'Mibo API URL' must not contain a query or fragment.");
+  }
+  return normalizeServerUrl(`${parsed.origin}${parsed.pathname}`);
 }
 
 export function resolveN8nBaseUrl(credentialValue: string): string {

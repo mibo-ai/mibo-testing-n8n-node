@@ -15,12 +15,12 @@ n8n community node for **Mibo Testing** - a platform for semantic and procedural
 
 ## Product boundary
 
-The n8n node is a capture and transport integration. It collects observations available through supported n8n APIs, protects configured sensitive values inside n8n, translates them into canonical OTLP-shaped spans, and sends them to **hosted Mibo Testing**. Self-hosted n8n still sends trace data to the hosted Mibo service.
+The n8n node is a capture and transport integration. It collects observations available through supported n8n APIs, protects configured sensitive values inside n8n, translates them into canonical OTLP-shaped spans, and sends them to the Mibo API, which is hosted Mibo Testing unless you set a different **Mibo API URL**. Self-hosted n8n still sends trace data to the Mibo API.
 
 Mibo owns trace storage, assertions, pass/fail evaluation, trace-grounded test creation, and result history. The node does not invoke workflows, store fixtures, schedule tests, or implement an assertion engine.
 
 ```text
-n8n workflow → Mibo Testing node → hosted Mibo
+n8n workflow → Mibo Testing node → Mibo API
                capture + protect    store + evaluate
 ```
 
@@ -63,6 +63,7 @@ Create a new credential of type **Mibo Testing API** with the following fields:
 | Field | Required | Description |
 |-------|----------|-------------|
 | **API Key** | Yes | Your Mibo Testing API key. Find it in your Mibo Testing dashboard under **Settings > API Keys**. |
+| **Mibo API URL** | No | Optional. Keep the default (`https://api.mibo-ai.com`) unless Mibo support gives you another URL. Your API key is sent to this URL, so it must use `https` (plain `http` is accepted only for `localhost`) and must not contain a query or fragment. |
 | **n8n API Key** | No | Your n8n instance API key. Enables automatic workflow node detection without needing a separate "Get Workflow" node. To create one: open n8n, go to **Settings > API**, and click **Create an API Key**. The key only needs the **workflow:read** scope. |
 | **n8n API URL** | No | The URL of your n8n instance's REST API. Defaults to `http://localhost:5678/api/v1`, which works for most setups since the node runs inside n8n itself. Change only for n8n Cloud or custom deployments. |
 
@@ -145,6 +146,8 @@ The node returns one structured summary by default, without repeating the input 
   }
 }
 ```
+
+`miboUrl` is present only when the credential uses the default Mibo API URL.
 
 The `traceId` comes from the Mibo API response header and is `unknown` if the header is missing.
 
