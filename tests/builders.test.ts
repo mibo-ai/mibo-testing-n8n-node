@@ -330,6 +330,61 @@ describe('extractToolCalls', () => {
     items: [{ output: 'done', intermediateSteps }] as SpanSource['items'],
   });
 
+  it('counts each call once when a downstream node passes the agent steps along', () => {
+    const steps = [{ action: { tool: 'search', toolInput: { q: 'rsi' } }, observation: 'x' }];
+    const merge: SpanSource = {
+      nodeName: 'Merge',
+      type: 'n8n-nodes-base.merge',
+      status: 'success',
+      items: [{ output: 'done', intermediateSteps: steps }] as SpanSource['items'],
+    };
+    expect(extractToolCalls([agentSource(steps), merge])).toEqual([
+      { name: 'search', arguments: { q: 'rsi' }, agentNodeName: 'AI Agent' },
+    ]);
+  });
+
+  it('keeps every run of an agent in a loop and drops the copies the loop passes along', () => {
+    const run = (n: number) => [{ action: { tool: `t${n}`, toolInput: { n } }, observation: 'x' }];
+    const agent: SpanSource = {
+      nodeName: 'AI Agent',
+      type: '@n8n/n8n-nodes-langchain.agent',
+      status: 'success',
+      items: [1, 2, 3].map((n) => ({ intermediateSteps: run(n) })) as SpanSource['items'],
+    };
+    const loop: SpanSource = {
+      nodeName: 'Loop Over Items',
+      type: 'n8n-nodes-base.splitInBatches',
+      status: 'success',
+      items: [1, 2, 3].map((n) => ({ intermediateSteps: run(n) })) as SpanSource['items'],
+    };
+    const calls = extractToolCalls([loop, agent]);
+    expect(calls.map((c) => c.name)).toEqual(['t1', 't2', 't3']);
+  });
+
+  it('keeps identical calls from separate agent runs', () => {
+    const steps = [{ action: { tool: 'search', toolInput: { q: 'a' } }, observation: 'x' }];
+    const agent: SpanSource = {
+      nodeName: 'AI Agent',
+      type: '@n8n/n8n-nodes-langchain.agent',
+      status: 'success',
+      items: [{ intermediateSteps: steps }, { intermediateSteps: steps }] as SpanSource['items'],
+    };
+    expect(extractToolCalls([agent])).toHaveLength(2);
+  });
+
+  it('keeps calls from a sub-workflow agent returned by Execute Workflow', () => {
+    const steps = [{ action: { tool: 'search', toolInput: { q: 'a' } }, observation: 'x' }];
+    const sub: SpanSource = {
+      nodeName: 'Execute Workflow',
+      type: 'n8n-nodes-base.executeWorkflow',
+      status: 'success',
+      items: [{ intermediateSteps: steps }] as SpanSource['items'],
+    };
+    expect(extractToolCalls([sub])).toEqual([
+      { name: 'search', arguments: { q: 'a' }, agentNodeName: 'Execute Workflow' },
+    ]);
+  });
+
   it('pulls tool name and toolInput from each step', () => {
     const calls = extractToolCalls([
       agentSource([{ action: { tool: 'search', toolInput: { q: 'rsi' } }, observation: 'x' }]),

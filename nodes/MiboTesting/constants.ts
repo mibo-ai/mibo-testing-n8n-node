@@ -17,6 +17,8 @@ export const AUTO_EXCLUDED_NODE_TYPES = [
   'n8n-nodes-base.manualTrigger',
 ];
 
+export const INTERMEDIATE_STEPS_NODE_TYPES = ['@n8n/n8n-nodes-langchain.agent'];
+
 export const ERROR_CODES = {
   UNAUTHORIZED:
     'Mibo rejected the API key. It does not exist or has been revoked. Keys created before you verified your email are revoked at verification. Create a new key in Mibo and update the credential. This is not the n8n API key.',

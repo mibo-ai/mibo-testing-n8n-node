@@ -25,6 +25,8 @@ interface MockOverrides {
   inputItems?: INodeExecutionData[];
   itemsProxy?: Record<string, IDataObject[]>;
   params?: Record<string, unknown>;
+  /** Per-run items for nodes that ran more than once; takes precedence over itemsProxy. */
+  runsProxy?: Record<string, IDataObject[][]>;
   workflowResponse?: { nodes: unknown[]; connections?: Record<string, unknown> };
 }
 
@@ -106,9 +108,16 @@ function createMockExecuteFunctions(overrides: MockOverrides = {}) {
     getWorkflow: vi.fn(() => ({ id: 'wf-123', name: 'Test Workflow' })),
     getWorkflowDataProxy: vi.fn(() => ({
       $node: {},
-      $items: (nodeName: string) => {
+      $items: (nodeName: string, _outputIndex?: number, runIndex?: number) => {
+        const runs = overrides.runsProxy?.[nodeName];
+        if (runs) {
+          // n8n returns the last run when no run index is given.
+          const run = runs[runIndex ?? runs.length - 1];
+          if (!run) throw new Error(`Run ${runIndex} of node ${nodeName} not found`);
+          return run.map((json) => ({ json }));
+        }
         const items = itemsProxy[nodeName];
-        if (!items) throw new Error(`Node ${nodeName} not found`);
+        if (!items || (runIndex ?? 0) > 0) throw new Error(`Node ${nodeName} not found`);
         return items.map((json) => ({ json }));
       },
     })),
@@ -208,6 +217,34 @@ describe('MiboTesting.execute', () => {
       expect(summary.recommendations).not.toEqual(
         expect.arrayContaining([expect.objectContaining({ code: 'nodes_not_executed' })]),
       );
+    });
+
+    it('sends the tool spans of every run of an agent that ran several times', async () => {
+      const agentWithSteps = DEFAULT_WORKFLOW_NODES.map((n) =>
+        n.name === 'AI Agent'
+          ? { ...n, parameters: { options: { returnIntermediateSteps: true } } }
+          : n,
+      );
+      const run = (n: number): IDataObject[] => [
+        {
+          output: `done ${n}`,
+          intermediateSteps: [{ action: { tool: `tool_${n}`, toolInput: { n } }, observation: 'x' }],
+        },
+      ];
+      const { mock } = createMockExecuteFunctions({
+        workflowResponse: { nodes: agentWithSteps, connections: DEFAULT_CONNECTIONS },
+        itemsProxy: { Webhook: [{ body: 'hi' }], 'HTTP Request': [{ ok: true }] },
+        runsProxy: { 'AI Agent': [run(1), run(2), run(3)] },
+      });
+      const result = await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const toolNames = payload.spans
+        .map((s) => s.attributes['gen_ai.tool.name'])
+        .filter((name) => name !== undefined);
+      expect(toolNames).toEqual(['tool_1', 'tool_2', 'tool_3']);
+      const summary = result[0][0].json._miboTrace as IDataObject;
+      expect(summary.trace).toMatchObject({ toolCallsSent: 3 });
     });
 
     it('recovers real tool calls from the agent intermediateSteps as child spans', async () => {

@@ -18,6 +18,7 @@ import {
   DEFAULT_SERVER_URL,
   DEFAULT_TIMEOUT_SECONDS,
   DOCS_URL,
+  INTERMEDIATE_STEPS_NODE_TYPES,
   MIBO_APP_URL,
 } from './constants';
 import {
@@ -39,6 +40,21 @@ import {
   normalizeServerUrl,
   resolveWorkflow,
 } from './utils';
+
+type ItemsProxy = ReturnType<IExecuteFunctions['getWorkflowDataProxy']>;
+
+// `$items(name)` returns only the last run, so a node that ran several times (an agent
+// inside Loop Over Items) is read run by run until n8n reports the run missing.
+function readAllRuns(proxy: ItemsProxy, nodeName: string): INodeExecutionData[] {
+  const all: INodeExecutionData[] = [];
+  for (let runIndex = 0; ; runIndex++) {
+    try {
+      all.push(...proxy.$items(nodeName, 0, runIndex));
+    } catch {
+      return all;
+    }
+  }
+}
 
 export class MiboTesting implements INodeType {
   description: INodeTypeDescription = {
@@ -376,7 +392,9 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
     // Sub-nodes never expose output via $items — skip the lookup, emit them below.
     if (!isSubNode) {
       try {
-        const nodeItems = proxy.$items(nodeName);
+        const nodeItems = INTERMEDIATE_STEPS_NODE_TYPES.includes(type)
+          ? readAllRuns(proxy, nodeName)
+          : proxy.$items(nodeName);
         if (nodeItems && nodeItems.length > 0) {
           const itemsJson: IDataObject[] = [];
           for (const ni of nodeItems) {
