@@ -36,31 +36,31 @@ export function resolveMiboApiUrl(node: IExecuteFunctions, credentialValue: unkn
   const raw = typeof credentialValue === 'string' ? normalizeServerUrl(credentialValue) : '';
   if (!raw) return normalizeServerUrl(DEFAULT_SERVER_URL);
 
+  const reject = (message: string): never => {
+    throw new NodeOperationError(node.getNode(), message, { description: MIBO_API_URL_HINT });
+  };
+
+  // Backslashes and whitespace are parsed differently by URL and by HTTP clients.
+  if (/[\s\\]/.test(raw)) reject("The 'Mibo API URL' is not a valid URL.");
+
   let parsed: URL;
   try {
     parsed = new URL(raw);
   } catch {
-    throw new NodeOperationError(node.getNode(), 'The Mibo API URL is not a valid URL.', {
-      description: MIBO_API_URL_HINT,
-    });
+    return reject("The 'Mibo API URL' is not a valid URL.");
   }
 
   const isLoopback = LOOPBACK_HOSTS.has(parsed.hostname);
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) {
-    throw new NodeOperationError(
-      node.getNode(),
-      'The Mibo API URL must use https. Plain http is allowed only for localhost.',
-      { description: MIBO_API_URL_HINT },
-    );
+    reject("The 'Mibo API URL' must use https. Plain http is allowed only for localhost.");
   }
   if (parsed.username || parsed.password) {
-    throw new NodeOperationError(
-      node.getNode(),
-      'The Mibo API URL must not contain a username or password.',
-      { description: MIBO_API_URL_HINT },
-    );
+    reject("The 'Mibo API URL' must not contain a username or password.");
   }
-  return raw;
+  if (parsed.search || parsed.hash || raw.includes('?') || raw.includes('#')) {
+    reject("The 'Mibo API URL' must not contain a query or fragment.");
+  }
+  return normalizeServerUrl(`${parsed.origin}${parsed.pathname}`);
 }
 
 export function resolveN8nBaseUrl(credentialValue: string): string {

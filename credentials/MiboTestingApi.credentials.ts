@@ -6,6 +6,13 @@ import type {
   INodeProperties,
 } from 'n8n-workflow';
 
+// The declarative credential test runs on save and sends the API key, so the https rule is
+// enforced here too. n8n expressions cannot call `new URL`, hence the regexes. A value that fails
+// resolves to a base URL with no scheme, which cannot be requested. Keep in sync with
+// resolveMiboApiUrl in nodes/MiboTesting/utils.ts.
+export const MIBO_API_URL_EXPRESSION =
+  "={{(function (v) { return /^https:\\/\\/[^\\s\\/?#@\\\\]+(\\/[^\\s?#\\\\]*)?$/i.test(v) || /^http:\\/\\/(localhost|127\\.0\\.0\\.1|\\[::1\\])(:\\d+)?(\\/[^\\s?#\\\\]*)?$/i.test(v) ? v : 'invalid-mibo-api-url'; })(String($credentials.miboUrl || 'https://api.mibo-ai.com').trim().replace(/\\/+$/, ''))}}";
+
 export class MiboTestingApi implements ICredentialType {
   name = 'miboTestingApi';
   displayName = 'Mibo Testing API';
@@ -27,7 +34,7 @@ export class MiboTestingApi implements ICredentialType {
       name: 'miboUrl',
       type: 'string',
       default: 'https://api.mibo-ai.com',
-      placeholder: 'https://api.mibo-ai.com',
+      placeholder: 'e.g. https://api.mibo-ai.com',
       description:
         'Leave the default unless Mibo support gives you a different URL. Your Mibo API key is sent to this URL, so only enter an address you trust. Must be https, or http for localhost.',
     },

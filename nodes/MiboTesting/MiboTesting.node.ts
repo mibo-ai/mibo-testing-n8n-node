@@ -15,8 +15,8 @@ import {
 } from './builders';
 import {
   AUTO_EXCLUDED_NODE_TYPES,
-  DEFAULT_TIMEOUT_SECONDS,
   DEFAULT_SERVER_URL,
+  DEFAULT_TIMEOUT_SECONDS,
   DOCS_URL,
   INTERMEDIATE_STEPS_NODE_TYPES,
   MIBO_APP_URL,
@@ -307,7 +307,7 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
         'Open the Mibo Testing credential and paste the API key from your Mibo workspace settings.',
     });
   }
-  const resolvedServerUrl = resolveMiboApiUrl(this, credentials.miboUrl);
+  const serverUrl = resolveMiboApiUrl(this, credentials.miboUrl);
   const workflowData = this.getWorkflow();
   const workflowId = workflowData.id || 'unknown';
   const workflowName = workflowData.name || 'Unnamed Workflow';
@@ -468,7 +468,6 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
   // Distinct from an agent that simply didn't call a tool this run.
   const agentsNeedingSteps = agentsMissingIntermediateSteps(connections, workflowNodes);
 
-  const serverUrl = resolvedServerUrl;
   const timeout = (options.timeout || DEFAULT_TIMEOUT_SECONDS) * 1000;
 
   const payloadSize = calculatePayloadSize(tracePayload);

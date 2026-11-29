@@ -1,12 +1,14 @@
 import type { CanonicalTracePayload } from '../nodes/MiboTesting/types';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import type { IExecuteFunctions } from 'n8n-workflow';
 import {
   calculatePayloadSize,
   formatBytes,
   getPayloadSizeWarning,
   parseErrorResponse,
+  sendTrace,
 } from '../nodes/MiboTesting/mibo-client';
 
 describe('parseErrorResponse', () => {
@@ -183,5 +185,19 @@ describe('getPayloadSizeWarning', () => {
   it('returns warning at exactly 80%', () => {
     const size = 8 * 1024 * 1024 + 1; // just over 8MB
     expect(getPayloadSizeWarning(size)).not.toBeNull();
+  });
+});
+
+describe('sendTrace', () => {
+  it('does not follow redirects, so the API key never leaves the configured host', async () => {
+    const httpRequest = vi.fn(async () => ({ headers: {}, body: {} }));
+    const node = { helpers: { httpRequest } } as unknown as IExecuteFunctions;
+    await sendTrace(node, 'https://api.example.com', 'key', { spans: [] } as never, 1000);
+    expect(httpRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://api.example.com/public/traces',
+        disableFollowRedirect: true,
+      }),
+    );
   });
 });

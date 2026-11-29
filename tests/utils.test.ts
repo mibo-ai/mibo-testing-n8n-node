@@ -2,6 +2,7 @@ import type { IExecuteFunctions, INode } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import { describe, expect, it, vi } from 'vitest';
 
+import { MIBO_API_URL_EXPRESSION } from '../credentials/MiboTestingApi.credentials';
 import {
   agentsMissingIntermediateSteps,
   buildParentMap,
@@ -279,8 +280,53 @@ describe('resolveMiboApiUrl', () => {
     expect(() => resolveMiboApiUrl(fakeNode, url)).toThrow();
   });
 
+  it.each([
+    'https://mibo.example.com/?x=1',
+    'https://mibo.example.com#frag',
+    'https://mibo.example.com/v1?',
+    'http://localhost\\@evil.com',
+    'https://mibo.example.com/a b',
+  ])('rejects query, fragment or ambiguous syntax in %s', (url) => {
+    expect(() => resolveMiboApiUrl(fakeNode, url)).toThrow();
+  });
+
+  it('returns the parsed origin and path', () => {
+    expect(resolveMiboApiUrl(fakeNode, 'HTTPS://API.Mibo-AI.com:443/')).toBe('https://api.mibo-ai.com');
+    expect(resolveMiboApiUrl(fakeNode, 'https://mibo.example.com/v1/')).toBe('https://mibo.example.com/v1');
+  });
+
   it('never echoes the URL in the error', () => {
     expect(() => resolveMiboApiUrl(fakeNode, 'http://secret-host.example.com')).toThrow(/must use https/);
     expect(() => resolveMiboApiUrl(fakeNode, 'http://secret-host.example.com')).not.toThrow(/secret-host/);
+  });
+});
+
+describe('credential test base URL expression', () => {
+  const evaluate = (miboUrl: unknown) => {
+    const body = MIBO_API_URL_EXPRESSION.slice('={{'.length, -'}}'.length);
+    return new Function('$credentials', `return ${body}`)({ miboUrl }) as string;
+  };
+
+  it.each([
+    [undefined, 'https://api.mibo-ai.com'],
+    ['', 'https://api.mibo-ai.com'],
+    [' https://mibo.example.com/ ', 'https://mibo.example.com'],
+    ['http://localhost:3001/', 'http://localhost:3001'],
+    ['http://127.0.0.1:3001', 'http://127.0.0.1:3001'],
+  ])('keeps a valid value %j', (value, expected) => {
+    expect(evaluate(value)).toBe(expected);
+  });
+
+  it.each([
+    'http://mibo.example.com',
+    'http://localhost.evil.com',
+    'http://localhost@evil.com',
+    'https://user:pw@mibo.example.com',
+    'https://mibo.example.com/?x=1',
+    'https://mibo.example.com#f',
+    'ftp://mibo.example.com',
+    'mibo.example.com',
+  ])('resolves %s to an unrequestable base URL', (value) => {
+    expect(evaluate(value)).toBe('invalid-mibo-api-url');
   });
 });
