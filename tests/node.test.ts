@@ -450,6 +450,17 @@ describe('MiboTesting.execute', () => {
       });
     });
 
+    it('declares the single capture operation as the default so saved workflows keep working', () => {
+      const operation = node.description.properties.find((property) => property.name === 'operation');
+      expect(operation?.type).toBe('options');
+      expect(operation?.noDataExpression).toBe(true);
+      expect(operation?.default).toBe('captureTrace');
+      expect(operation?.options).toEqual([
+        expect.objectContaining({ value: 'captureTrace', action: 'Capture workflow trace' }),
+      ]);
+      expect(node.description.version).toBe(1);
+    });
+
     it('declares public sensitive-data protection controls', () => {
       const properties = node.description.properties;
       expect(properties.find((property) => property.name === 'automaticRedaction')?.displayName).toBe(

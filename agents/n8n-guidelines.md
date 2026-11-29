@@ -78,3 +78,5 @@ npx @n8n/scan-community-package @mibo-ai/n8n-nodes-mibo-testing
 ```
 
 This is stricter than the local lint. Run it before opening a release PR if you touched anything in the hard-rules section above.
+
+Before publishing or opening a release PR, run `npx @n8n/node-cli@latest lint`. Also run the scanner above when it can run. The scanner reads the published package, so point it at the built package when it accepts a path.
