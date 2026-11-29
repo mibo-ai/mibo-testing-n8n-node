@@ -10,8 +10,11 @@ import type {
 // enforced here too. n8n expressions cannot call `new URL`, hence the regexes. A value that fails
 // resolves to a base URL with no scheme, which cannot be requested. Keep in sync with
 // resolveMiboApiUrl in nodes/MiboTesting/utils.ts.
-export const MIBO_API_URL_EXPRESSION =
-  "={{(function (v) { return /^https:\\/\\/[^\\s\\/?#@\\\\]+(\\/[^\\s?#\\\\]*)?$/i.test(v) || /^http:\\/\\/(localhost|127\\.0\\.0\\.1|\\[::1\\])(:\\d+)?(\\/[^\\s?#\\\\]*)?$/i.test(v) ? v : 'invalid-mibo-api-url'; })(String($credentials.miboUrl || 'https://api.mibo-ai.com').trim().replace(/\\/+$/, ''))}}";
+export const MIBO_HTTPS_URL_PATTERN = /^https:\/\/[^\s/?#@\\]+(\/[^\s?#\\]*)?$/i;
+export const MIBO_LOOPBACK_HTTP_URL_PATTERN =
+  /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/[^\s?#\\]*)?$/i;
+
+export const MIBO_API_URL_EXPRESSION = `={{(function (v) { return /${MIBO_HTTPS_URL_PATTERN.source}/i.test(v) || /${MIBO_LOOPBACK_HTTP_URL_PATTERN.source}/i.test(v) ? v : 'invalid-mibo-api-url'; })(String($credentials.miboUrl || 'https://api.mibo-ai.com').trim().replace(/\\/+$/, ''))}}`;
 
 export class MiboTestingApi implements ICredentialType {
   name = 'miboTestingApi';

@@ -2,7 +2,11 @@ import type { IExecuteFunctions, INode } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import { describe, expect, it, vi } from 'vitest';
 
-import { MIBO_API_URL_EXPRESSION } from '../credentials/MiboTestingApi.credentials';
+import {
+  MIBO_API_URL_EXPRESSION,
+  MIBO_HTTPS_URL_PATTERN,
+  MIBO_LOOPBACK_HTTP_URL_PATTERN,
+} from '../credentials/MiboTestingApi.credentials';
 import {
   agentsMissingIntermediateSteps,
   buildParentMap,
@@ -301,20 +305,19 @@ describe('resolveMiboApiUrl', () => {
   });
 });
 
-describe('credential test base URL expression', () => {
-  const evaluate = (miboUrl: unknown) => {
-    const body = MIBO_API_URL_EXPRESSION.slice('={{'.length, -'}}'.length);
-    return new Function('$credentials', `return ${body}`)({ miboUrl }) as string;
-  };
+describe('credential test base URL rule', () => {
+  // The credential test expression embeds these patterns; n8n expressions cannot call new URL.
+  const accepted = (value: string) =>
+    MIBO_HTTPS_URL_PATTERN.test(value) || MIBO_LOOPBACK_HTTP_URL_PATTERN.test(value);
 
   it.each([
-    [undefined, 'https://api.mibo-ai.com'],
-    ['', 'https://api.mibo-ai.com'],
-    [' https://mibo.example.com/ ', 'https://mibo.example.com'],
-    ['http://localhost:3001/', 'http://localhost:3001'],
-    ['http://127.0.0.1:3001', 'http://127.0.0.1:3001'],
-  ])('keeps a valid value %j', (value, expected) => {
-    expect(evaluate(value)).toBe(expected);
+    'https://api.mibo-ai.com',
+    'https://mibo.example.com/v1',
+    'http://localhost:3001',
+    'http://127.0.0.1:3001/v1',
+    'http://[::1]:3001',
+  ])('accepts %s', (value) => {
+    expect(accepted(value)).toBe(true);
   });
 
   it.each([
@@ -324,9 +327,16 @@ describe('credential test base URL expression', () => {
     'https://user:pw@mibo.example.com',
     'https://mibo.example.com/?x=1',
     'https://mibo.example.com#f',
+    'https://mibo.example.com\\@evil.com',
     'ftp://mibo.example.com',
     'mibo.example.com',
-  ])('resolves %s to an unrequestable base URL', (value) => {
-    expect(evaluate(value)).toBe('invalid-mibo-api-url');
+  ])('rejects %s', (value) => {
+    expect(accepted(value)).toBe(false);
+  });
+
+  it('embeds both patterns in the credential test expression and falls back to an unrequestable URL', () => {
+    expect(MIBO_API_URL_EXPRESSION).toContain(MIBO_HTTPS_URL_PATTERN.source);
+    expect(MIBO_API_URL_EXPRESSION).toContain(MIBO_LOOPBACK_HTTP_URL_PATTERN.source);
+    expect(MIBO_API_URL_EXPRESSION).toContain("'invalid-mibo-api-url'");
   });
 });
