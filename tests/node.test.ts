@@ -691,6 +691,46 @@ describe('MiboTesting.execute', () => {
       expect(result).toContain('Lisbon');
     });
 
+    it('redacts JSON held in a string inside a structured tool result', async () => {
+      const agentWithSteps = DEFAULT_WORKFLOW_NODES.map((n) =>
+        n.name === 'AI Agent'
+          ? { ...n, parameters: { options: { returnIntermediateSteps: true } } }
+          : n,
+      );
+      const { mock } = createMockExecuteFunctions({
+        params: {
+          automaticRedaction: true,
+          manualRedaction: true,
+          redactionFields: { fieldPaths: [{ path: 'email' }] },
+        },
+        workflowResponse: { nodes: agentWithSteps, connections: DEFAULT_CONNECTIONS },
+        itemsProxy: {
+          Webhook: [{ body: 'hi' }],
+          'HTTP Request': [{ ok: true }],
+          'AI Agent': [
+            {
+              output: 'done',
+              intermediateSteps: [
+                {
+                  action: { tool: 'lookup', toolInput: {} },
+                  observation: [
+                    { response: JSON.stringify({ email: 'private@example.com', apiKey: 'sk-secret' }) },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      });
+      await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const toolSpan = payload.spans.find((span) => span.attributes['gen_ai.tool.name'] === 'lookup');
+      const result = String(toolSpan?.attributes['gen_ai.tool.call.result']);
+      expect(result).not.toContain('private@example.com');
+      expect(result).not.toContain('sk-secret');
+    });
+
     it('never emits a manually redacted model as the request model', async () => {
       const nodes = DEFAULT_WORKFLOW_NODES.map((n) =>
         n.name === 'Google Gemini Chat Model' ? { ...n, parameters: { model: 'gemini-secret-model' } } : n,

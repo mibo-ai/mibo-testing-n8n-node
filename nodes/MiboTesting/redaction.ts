@@ -219,34 +219,36 @@ function redactWithPolicy(value: unknown, policy: RedactionPolicy): RedactionRes
 
 const MAX_EMBEDDED_JSON_DEPTH = 5;
 
-// n8n hands a tool's result to the agent as text, so `observation` is usually a JSON string
-// rather than an object. Field-name rules cannot see inside it until it is decoded.
-// The string is decoded, redacted by the policy and encoded again, so its type is unchanged.
-function redactEmbeddedJson(
-  text: string,
+// n8n hands a tool's result to the agent as text, so `observation` is a JSON string or a
+// structure that holds JSON strings, such as `[{"response": "{...}"}]`. Field-name rules
+// cannot see inside them until they are decoded. Each string is decoded, redacted by the
+// policy and encoded again, so the shape of the value is unchanged.
+function redactEmbeddedValue(
+  value: unknown,
   policy: RedactionPolicy,
   counter: { matches: number },
-  depth = 0,
-): string {
-  const trimmed = text.trimStart();
-  if (depth >= MAX_EMBEDDED_JSON_DEPTH || (trimmed[0] !== '{' && trimmed[0] !== '[')) return text;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return text;
-  }
-  const decodeNested = (value: unknown): unknown => {
-    if (typeof value === 'string') return redactEmbeddedJson(value, policy, counter, depth + 1);
-    if (Array.isArray(value)) return value.map(decodeNested);
-    if (isObject(value)) {
-      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, decodeNested(v)]));
+  depth: number,
+): unknown {
+  if (typeof value === 'string') {
+    const trimmed = value.trimStart();
+    if (depth >= MAX_EMBEDDED_JSON_DEPTH || (trimmed[0] !== '{' && trimmed[0] !== '[')) return value;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return value;
     }
-    return value;
-  };
-  const result = redactWithPolicy(decodeNested(parsed), policy);
-  counter.matches += result.matches;
-  return JSON.stringify(result.value);
+    const result = redactWithPolicy(redactEmbeddedValue(parsed, policy, counter, depth + 1), policy);
+    counter.matches += result.matches;
+    return JSON.stringify(result.value);
+  }
+  if (Array.isArray(value)) return value.map((v) => redactEmbeddedValue(v, policy, counter, depth));
+  if (isObject(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, redactEmbeddedValue(v, policy, counter, depth)]),
+    );
+  }
+  return value;
 }
 
 function redactObservations(
@@ -258,10 +260,11 @@ function redactObservations(
   if (!Array.isArray(steps)) return item;
   return {
     ...item,
-    intermediateSteps: steps.map((step) => {
-      if (!isObject(step) || typeof step.observation !== 'string') return step;
-      return { ...step, observation: redactEmbeddedJson(step.observation, policy, counter) };
-    }),
+    intermediateSteps: steps.map((step) =>
+      isObject(step) && step.observation !== undefined
+        ? { ...step, observation: redactEmbeddedValue(step.observation, policy, counter, 0) }
+        : step,
+    ),
   };
 }
 
