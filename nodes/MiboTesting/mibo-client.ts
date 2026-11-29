@@ -44,6 +44,28 @@ export function isPlanLimitError(error: unknown): boolean {
   return typeof code === 'string' && NON_FATAL_LIMIT_CODES.includes(code);
 }
 
+function httpStatus(error: unknown): number | undefined {
+  const err = error as {
+    response?: { status?: unknown };
+    httpCode?: unknown;
+    statusCode?: unknown;
+  };
+  const status = Number(err.response?.status ?? err.httpCode ?? err.statusCode);
+  return Number.isInteger(status) ? status : undefined;
+}
+
+/**
+ * A rejected key or a bad Agent ID is a setup mistake the user must see, so it throws. Anything
+ * else (5xx, 429, timeout, network error, a body that is not Mibo's) is Mibo being unavailable,
+ * and tracing must never break the user's workflow.
+ */
+export function isSetupError(error: unknown): boolean {
+  const code = (error as { response?: { data?: MiboErrorResponse } }).response?.data?.error?.code;
+  if (code === 'PLATFORM_NOT_FOUND') return true;
+  const status = httpStatus(error);
+  return status === 401 || status === 403;
+}
+
 export function calculatePayloadSize(payload: CanonicalTracePayload): number {
   return new TextEncoder().encode(JSON.stringify(payload)).length;
 }
@@ -79,7 +101,7 @@ export async function sendTrace(
     headers['x-request-id'] = requestId;
   }
 
-  return node.helpers.httpRequest({
+  const response = (await node.helpers.httpRequest({
     method: 'POST' as IHttpRequestMethods,
     url: `${serverUrl}/public/traces`,
     headers,
@@ -89,5 +111,10 @@ export async function sendTrace(
     // A redirect would forward x-api-key to wherever it points; a 3xx surfaces as an error instead.
     disableFollowRedirect: true,
     timeout,
-  });
+  })) as MiboSuccessResponse;
+  // A proxy or captive portal can answer 200 with HTML. Only a JSON body is Mibo's answer.
+  if (typeof response?.body !== 'object' || response.body === null) {
+    throw new Error('Mibo returned a response that is not JSON, so the trace may not have arrived');
+  }
+  return response;
 }

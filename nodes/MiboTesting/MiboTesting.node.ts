@@ -16,6 +16,7 @@ import {
 } from './builders';
 import {
   AUTO_EXCLUDED_NODE_TYPES,
+  BRANCH_OUTPUT_NODE_TYPES,
   DEFAULT_SERVER_URL,
   DEFAULT_TIMEOUT_SECONDS,
   DOCS_URL,
@@ -28,6 +29,7 @@ import {
   formatBytes,
   getPayloadSizeWarning,
   isPlanLimitError,
+  isSetupError,
   parseErrorResponse,
   sendTrace,
 } from './mibo-client';
@@ -43,6 +45,8 @@ import {
   resolveMiboApiUrl,
   resolveWorkflow,
 } from './utils';
+
+const MAX_BRANCHES = 64;
 
 type ItemsProxy = ReturnType<IExecuteFunctions['getWorkflowDataProxy']>;
 
@@ -62,6 +66,29 @@ function readAllRuns(proxy: ItemsProxy, nodeName: string): INodeExecutionData[] 
 // IF, Switch and Filter put items on one output index (IF true is 0, false is 1) and leave
 // the others as empty arrays. A node that ran therefore has run data on output 0 even when it
 // holds no items. n8n throws only when the node has no run data.
+// Text Classifier and Sentiment Analysis answer with the output index an item left on, so the
+// items are read per output. n8n throws once the index passes the last output.
+function readBranches(proxy: ItemsProxy, nodeName: string): INodeExecutionData[][] {
+  const branches: INodeExecutionData[][] = [];
+  for (let outputIndex = 0; outputIndex < MAX_BRANCHES; outputIndex++) {
+    try {
+      branches.push(proxy.$items(nodeName, outputIndex, 0));
+    } catch {
+      break;
+    }
+  }
+  return branches;
+}
+
+// A sub-node has run data only when it ran for its parent. A pinned parent never calls it.
+function subNodeRan(proxy: ItemsProxy, nodeName: string): boolean {
+  try {
+    return proxy.$(nodeName).isExecuted !== false;
+  } catch {
+    return true;
+  }
+}
+
 function nodeHasRunData(proxy: ItemsProxy, nodeName: string): boolean {
   try {
     proxy.$items(nodeName, 0, 0);
@@ -134,7 +161,7 @@ export class MiboTesting implements INodeType {
         type: 'string',
         default: '',
         description:
-          'Optionally override the x-request-ID used to correlate this trace. By default the node finds x-request-ID in incoming webhook headers, then falls back to the n8n execution ID.',
+          'Optionally override the x-request-ID used to correlate this trace. By default the node finds x-request-ID in incoming webhook headers, then falls back to the n8n execution ID. Mibo keeps one trace per request ID, so use a value that is unique per execution.',
         placeholder: 'e.g. custom-request-ID',
       },
       {
@@ -317,6 +344,25 @@ function notSentOutput(this: IExecuteFunctions, message: string): INodeExecution
   ];
 }
 
+// A failing expression must not silently route the trace to the key's default agent.
+function resolvePlatformId(this: IExecuteFunctions): string {
+  let value: unknown;
+  try {
+    value = this.getNodeParameter('platformId', 0);
+  } catch (error) {
+    throw new NodeOperationError(this.getNode(), 'Agent ID could not be resolved', {
+      description: `The Agent ID expression failed: ${error instanceof Error ? error.message : 'unknown error'}. Fix the expression or enter the Agent ID directly.`,
+    });
+  }
+  if (typeof value !== 'string') {
+    throw new NodeOperationError(this.getNode(), 'Agent ID could not be resolved', {
+      description:
+        'The Agent ID must resolve to text. Fix the expression or enter the Agent ID directly.',
+    });
+  }
+  return value;
+}
+
 async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
   const items = this.getInputData();
   const returnData: INodeExecutionData[] = [];
@@ -341,7 +387,7 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
     items,
   );
 
-  const platformId = this.getNodeParameter('platformId', 0, '') as string;
+  const platformId = resolvePlatformId.call(this);
   const includeMetadata = this.getNodeParameter('includeMetadata', 0, false) as boolean;
   const automaticRedaction = this.getNodeParameter('automaticRedaction', 0, true) as boolean;
   const manualRedaction = this.getNodeParameter('manualRedaction', 0, false) as boolean;
@@ -415,9 +461,14 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
     // Sub-nodes never expose output via $items — skip the lookup, emit them below.
     if (!isSubNode) {
       try {
-        const nodeItems = INTERMEDIATE_STEPS_NODE_TYPES.includes(type)
-          ? readAllRuns(proxy, nodeName)
-          : proxy.$items(nodeName);
+        const branchItems = BRANCH_OUTPUT_NODE_TYPES.includes(type)
+          ? readBranches(proxy, nodeName)
+          : [];
+        const nodeItems = branchItems.length
+          ? branchItems.flat()
+          : INTERMEDIATE_STEPS_NODE_TYPES.includes(type)
+            ? readAllRuns(proxy, nodeName)
+            : proxy.$items(nodeName);
         if (nodeItems && nodeItems.length > 0) {
           const itemsJson: IDataObject[] = [];
           for (const ni of nodeItems) {
@@ -432,6 +483,9 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
             type,
             status: 'success',
             items: itemsJson,
+            ...(branchItems.length && {
+              branches: branchItems.map((branch) => branch.map((ni) => ni.json as IDataObject)),
+            }),
             parameters,
           });
           captured = true;
@@ -447,8 +501,15 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
 
     if (!captured) {
       if (isSubNode) {
-        // Ran inside its parent: success, no output, not an alarm.
-        sources.push({ nodeName, type, status: 'success', items: [], parameters });
+        // Ran inside its parent: success, no output, not an alarm. When the parent never ran
+        // (pinned data), the sub-node did not either.
+        sources.push({
+          nodeName,
+          type,
+          status: subNodeRan(proxy, nodeName) ? 'success' : 'skipped',
+          items: [],
+          parameters,
+        });
       } else {
         nodesNotExecuted.push(nodeName);
         sources.push({ nodeName, type, status: 'skipped', items: [], parameters });
@@ -597,8 +658,10 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
     }
   } catch (error: unknown) {
     // A plan limit is a billing state, not a fault: the user's workflow must finish under any On Error setting.
-    if (isPlanLimitError(error)) return notSentOutput.call(this, parseErrorResponse(error));
     const errorMessage = parseErrorResponse(error);
+    // Only a setup mistake (rejected key, bad Agent ID) throws. An outage of Mibo must not break the workflow.
+    if (isPlanLimitError(error) || !isSetupError(error))
+      return notSentOutput.call(this, errorMessage);
     const isPayloadTooLarge = errorMessage.toLowerCase().includes('too large');
     throw new NodeApiError(this.getNode(), error as JsonObject, {
       message: `Failed to send trace to Mibo Testing: ${errorMessage}`,

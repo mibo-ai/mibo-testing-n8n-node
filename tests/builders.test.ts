@@ -654,6 +654,26 @@ describe('resolveModelIdentities', () => {
     expect([...resolveModelIdentities(sources, connections)]).toEqual([['LM', 'gpt-4o']]);
   });
 
+  it('emits nothing when two consumers use different models, whatever their order', () => {
+    const connections: WorkflowConnections = {
+      'LM A': { ai_languageModel: [[{ node: 'Agent', type: 'ai_languageModel' }]] },
+      'LM B': { ai_languageModel: [[{ node: 'Agent B', type: 'ai_languageModel' }]] },
+    };
+    const sources = [
+      agent(),
+      { ...agent(), nodeName: 'Agent B' },
+      model('LM A', { model: 'gpt-4o' }),
+      model('LM B', { model: 'gpt-4o-mini' }),
+    ];
+    expect(resolveModelIdentities(sources, connections).size).toBe(0);
+    expect(resolveModelIdentities([...sources].reverse(), connections).size).toBe(0);
+  });
+
+  it('emits nothing for a model that did not run', () => {
+    const sources = [agent(), { ...model('LM', { model: 'gpt-4o' }), status: 'skipped' as const }];
+    expect(resolveModelIdentities(sources, wire('LM')).size).toBe(0);
+  });
+
   it('emits nothing when the consumer captured no output', () => {
     const sources = [agent([]), model('LM', { model: 'gpt-4o' })];
     expect(resolveModelIdentities(sources, wire('LM')).size).toBe(0);

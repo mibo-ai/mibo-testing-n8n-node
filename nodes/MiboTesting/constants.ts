@@ -17,6 +17,12 @@ export const AUTO_EXCLUDED_NODE_TYPES = [
   'n8n-nodes-base.manualTrigger',
 ];
 
+/** Nodes that route each item to one output: the output index is the classification. */
+export const BRANCH_OUTPUT_NODE_TYPES = [
+  '@n8n/n8n-nodes-langchain.textClassifier',
+  '@n8n/n8n-nodes-langchain.sentimentAnalysis',
+];
+
 export const INTERMEDIATE_STEPS_NODE_TYPES = ['@n8n/n8n-nodes-langchain.agent'];
 
 export const ERROR_CODES = {

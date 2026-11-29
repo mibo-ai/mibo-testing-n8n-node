@@ -13,10 +13,24 @@ export function isValidUUID(value: string): boolean {
  */
 export function safeStringify(value: unknown): string {
   try {
-    return JSON.stringify(value);
+    return JSON.stringify(limitDepth(value));
   } catch {
-    return JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
+    return JSON.stringify(limitDepth(value), (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
   }
+}
+
+/** Mibo rejects a trace whose JSON nests deeper than 100 levels, so the node stays below it. */
+export const MAX_JSON_DEPTH = 64;
+const DEPTH_MARKER = '[truncated: nested too deeply]';
+
+/** Replaces everything below `MAX_JSON_DEPTH` with a marker, which also ends any cycle. */
+export function limitDepth(value: unknown, depth = 0): unknown {
+  if (typeof value !== 'object' || value === null) return value;
+  if (depth >= MAX_JSON_DEPTH) return DEPTH_MARKER;
+  if (Array.isArray(value)) return value.map((child) => limitDepth(child, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [key, limitDepth(child, depth + 1)]),
+  );
 }
 
 export function normalizeServerUrl(url: string): string {

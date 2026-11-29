@@ -96,7 +96,8 @@ function buildSpan(
   }
 
   if (source.status === 'success' && source.items.length > 0) {
-    const output = source.items.length === 1 ? source.items[0] : source.items;
+    // A branch node's output is one array per output, so the empty ones keep the chosen index.
+    const output = source.branches ?? (source.items.length === 1 ? source.items[0] : source.items);
     attributes['n8n.node.output'] = safeStringify(output);
   }
 
@@ -157,13 +158,17 @@ export function resolveModelIdentities(
   for (const [consumerName, modelNames] of modelsByConsumer) {
     const consumer = sourceByName.get(consumerName);
     if (consumer?.status !== 'success' || consumer.items.length === 0) continue;
+    const modelSource = sourceByName.get(modelNames[0]);
+    // A model that did not run (its agent had pinned data) has no identity to report.
     const model =
-      modelNames.length === 1
-        ? configuredModel(sourceByName.get(modelNames[0])?.parameters)
+      modelNames.length === 1 && modelSource?.status === 'success'
+        ? configuredModel(modelSource.parameters)
         : undefined;
     if (model === undefined) return new Map();
     identities.set(modelNames[0], model);
   }
+  // Mibo records one model per trace, so consumers on different models would make it depend on span order.
+  if (new Set(identities.values()).size > 1) return new Map();
   return identities;
 }
 

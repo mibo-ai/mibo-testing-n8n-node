@@ -201,6 +201,14 @@ describe('safeStringify', () => {
     const result = safeStringify({ big: 9007199254740993n });
     expect(result).toContain('9007199254740993');
   });
+
+  it('replaces JSON nested deeper than the server accepts with a marker and never throws', () => {
+    let deep: Record<string, unknown> = { leaf: true };
+    for (let i = 0; i < 5000; i++) deep = { next: deep };
+    const result = safeStringify(deep);
+    expect(result).toContain('truncated');
+    expect(result.split('{').length).toBeLessThan(100);
+  });
 });
 
 describe('fetchWorkflow', () => {

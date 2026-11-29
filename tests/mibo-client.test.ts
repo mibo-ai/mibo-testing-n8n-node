@@ -200,4 +200,15 @@ describe('sendTrace', () => {
       }),
     );
   });
+
+  it.each([['an HTML page', '<html>Sign in</html>'], ['an empty body', '']])(
+    'rejects a 200 with %s instead of reporting the trace as sent',
+    async (_case, body) => {
+      const httpRequest = vi.fn(async () => ({ headers: {}, body }));
+      const node = { helpers: { httpRequest } } as unknown as IExecuteFunctions;
+      await expect(
+        sendTrace(node, 'https://api.example.com', 'key', { spans: [] } as never, 1000),
+      ).rejects.toThrow('not JSON');
+    },
+  );
 });

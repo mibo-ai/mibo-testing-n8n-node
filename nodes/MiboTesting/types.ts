@@ -16,6 +16,7 @@ export interface MiboErrorResponse {
 }
 
 export interface MiboSuccessResponse {
+  body?: unknown;
   headers?: Record<string, string | undefined>;
 }
 
@@ -67,6 +68,8 @@ export interface SpanSource {
   type: string;
   status: 'success' | 'skipped';
   items: IDataObject[];
+  /** Items per output index, for nodes whose chosen output branch is part of their result. */
+  branches?: IDataObject[][];
   parameters?: IDataObject;
 }
 

@@ -93,7 +93,7 @@ If neither source is available, the node errors with a link to <https://docs.mib
 | Parameter | Description |
 |-----------|-------------|
 | **Agent ID** | Your agent UUID in Mibo Testing. Leave empty if the API key is already scoped to a single agent. |
-| **Request ID Override** | Optional override for the `x-request-id` used to correlate this trace. Leave empty to detect it from incoming webhook headers, falling back to the n8n execution ID. |
+| **Request ID Override** | Optional override for the `x-request-id` used to correlate this trace. Leave empty to detect it from incoming webhook headers, falling back to the n8n execution ID. Mibo stores one trace per request ID, so a constant value makes every later execution a no-op: use a value that is unique per execution. |
 | **Include Metadata** | Add environment, version, and custom fields to the trace metadata. |
 | **Automatic Sensitive Data Protection** | Enabled by default. Replaces common secret-bearing keys and safe name patterns such as `databasePassword`, `myApiKey`, `aiKey`, `openAiKey`, authorization headers, cookies, access tokens, refresh tokens, and private keys with `[REDACTED]` before transmission. Token-usage metrics such as `promptTokens` and `totalTokens` are preserved. |
 | **Custom Sensitive Data Protection** | Disabled by default. Enables custom field paths for customer or identity data. |
@@ -152,6 +152,12 @@ The node returns one structured summary by default, without repeating the input 
 `miboUrl` is present only when the credential uses the default Mibo API URL.
 
 The `traceId` comes from the Mibo API response header and is `unknown` if the header is missing.
+
+### When Mibo is unavailable
+
+Tracing never breaks your workflow because Mibo is down. A Mibo `5xx`, a rate limit, a timeout, a network error, or a `200` whose body is not JSON (for example an HTML page from a proxy) returns `_miboTrace` with `sent: false` and the reason in `error`, under either **On Error** setting. The plan-limit rejections behave the same way.
+
+Setup mistakes still throw, so you see them: a rejected Mibo API key (`401` or `403`), an invalid Mibo API URL, an Agent ID that is not a UUID or that Mibo does not know, and an Agent ID expression that fails.
 
 Turn on **Include Input Data in Output** to append the same `_miboTrace` summary to every original input item.
 
