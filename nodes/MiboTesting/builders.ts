@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import type { IDataObject, IExecuteFunctions } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
 import { INTERMEDIATE_STEPS_NODE_TYPES } from './constants';
+import { REDACTED_VALUE } from './redaction';
 import type {
   CanonicalSpan,
   CanonicalTracePayload,
   MetadataFields,
   SpanSource,
   ToolCall,
+  WorkflowConnections,
   WorkflowNode,
 } from './types';
 import { safeStringify } from './utils';
@@ -79,6 +81,7 @@ function buildSpan(
   source: SpanSource,
   spanIdByNode: Record<string, string>,
   parentMap: Record<string, string | null>,
+  modelIdentities: ReadonlyMap<string, string>,
 ): CanonicalSpan {
   const spanId = spanIdByNode[source.nodeName];
   const parentSpanId = resolveCapturedAncestor(source.nodeName, spanIdByNode, parentMap);
@@ -97,12 +100,68 @@ function buildSpan(
     attributes['n8n.node.output'] = safeStringify(output);
   }
 
+  const model = modelIdentities.get(source.nodeName);
+  if (model !== undefined) {
+    attributes['gen_ai.operation.name'] = 'chat';
+    attributes['gen_ai.request.model'] = model;
+  }
+
   return {
     span_id: spanId,
     parent_span_id: parentSpanId,
     name: source.nodeName,
     attributes,
   };
+}
+
+function literalString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  // n8n marks an expression with a leading `=`.
+  if (trimmed === '' || trimmed === REDACTED_VALUE || trimmed.startsWith('=')) return undefined;
+  return trimmed;
+}
+
+function configuredModel(parameters: IDataObject | undefined): string | undefined {
+  if (!parameters) return undefined;
+  const model = parameters.model;
+  const nested =
+    model && typeof model === 'object' && !Array.isArray(model)
+      ? (model as IDataObject).value
+      : undefined;
+  return literalString(model) ?? literalString(nested) ?? literalString(parameters.modelName);
+}
+
+/**
+ * The configured model of each language-model sub-node, keyed by node name. Wiring cannot
+ * show which of several models ran, so a consumer with two models yields none, and a
+ * consumer whose output was not captured yields none.
+ */
+export function resolveModelIdentities(
+  sources: SpanSource[],
+  connections: WorkflowConnections,
+): Map<string, string> {
+  const modelsByConsumer = new Map<string, string[]>();
+  for (const [modelName, outputs] of Object.entries(connections)) {
+    for (const branch of outputs.ai_languageModel ?? []) {
+      for (const edge of branch) {
+        if (!edge?.node) continue;
+        modelsByConsumer.set(edge.node, [...(modelsByConsumer.get(edge.node) ?? []), modelName]);
+      }
+    }
+  }
+
+  const sourceByName = new Map(sources.map((source) => [source.nodeName, source]));
+  const identities = new Map<string, string>();
+  for (const [consumerName, modelNames] of modelsByConsumer) {
+    const consumer = sourceByName.get(consumerName);
+    if (modelNames.length !== 1 || consumer?.status !== 'success' || consumer.items.length === 0) {
+      continue;
+    }
+    const model = configuredModel(sourceByName.get(modelNames[0])?.parameters);
+    if (model !== undefined) identities.set(modelNames[0], model);
+  }
+  return identities;
 }
 
 export function resolveHttpResponseStatus(
@@ -226,13 +285,14 @@ export function buildCanonicalTracePayload(
   parentMap: Record<string, string | null>,
   toolCalls: ToolCall[] = [],
   httpResponseStatus?: number,
+  modelIdentities: ReadonlyMap<string, string> = new Map(),
 ): CanonicalTracePayload {
   const spanIdByNode: Record<string, string> = {};
   for (const s of sources) {
     spanIdByNode[s.nodeName] = randomUUID();
   }
 
-  const spans = sources.map((s) => buildSpan(s, spanIdByNode, parentMap));
+  const spans = sources.map((s) => buildSpan(s, spanIdByNode, parentMap, modelIdentities));
 
   if (httpResponseStatus !== undefined) {
     const rootSpan = spans.find((span) => span.parent_span_id === null);
