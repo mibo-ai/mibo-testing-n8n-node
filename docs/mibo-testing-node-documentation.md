@@ -66,6 +66,7 @@ API keys are stored as password fields and never logged.
 |--------|--------------|-------|
 | Node name, type, parameters, and captured output | Observed | Sent in canonical spans when the supported n8n APIs expose them. |
 | Prompt, response, model, and token usage | Conditional | Depends on the executed node exposing those values in parameters or output. |
+| Configured model | Conditionally observed | A language-model span carries the model set in its parameters only when every captured agent or chain in the trace has exactly one wired model with a literal value. Expressions and masked values emit nothing. This is the configured model, not the model the provider served. |
 | Tool calls and arguments | Conditional | Enable **Return Intermediate Steps** on the AI Agent. |
 | Exact node inputs, timing, and retries | Unavailable | The community node cannot access these reliably through supported APIs. |
 

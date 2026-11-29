@@ -124,18 +124,19 @@ function literalString(value: unknown): string | undefined {
 
 function configuredModel(parameters: IDataObject | undefined): string | undefined {
   if (!parameters) return undefined;
-  const model = parameters.model;
-  const nested =
-    model && typeof model === 'object' && !Array.isArray(model)
-      ? (model as IDataObject).value
-      : undefined;
-  return literalString(model) ?? literalString(nested) ?? literalString(parameters.modelName);
+  // The first present field decides. A present but unusable value must not fall through to another field.
+  const field = parameters.model ?? parameters.modelName;
+  if (field && typeof field === 'object' && !Array.isArray(field)) {
+    return literalString((field as IDataObject).value);
+  }
+  return literalString(field);
 }
 
 /**
  * The configured model of each language-model sub-node, keyed by node name. Wiring cannot
- * show which of several models ran, so a consumer with two models yields none, and a
- * consumer whose output was not captured yields none.
+ * show which of several models ran, so every captured consumer must resolve to exactly one
+ * literal model. Otherwise the trace gets none, because a partial answer would let Mibo treat
+ * model capture as complete.
  */
 export function resolveModelIdentities(
   sources: SpanSource[],
@@ -155,11 +156,13 @@ export function resolveModelIdentities(
   const identities = new Map<string, string>();
   for (const [consumerName, modelNames] of modelsByConsumer) {
     const consumer = sourceByName.get(consumerName);
-    if (modelNames.length !== 1 || consumer?.status !== 'success' || consumer.items.length === 0) {
-      continue;
-    }
-    const model = configuredModel(sourceByName.get(modelNames[0])?.parameters);
-    if (model !== undefined) identities.set(modelNames[0], model);
+    if (consumer?.status !== 'success' || consumer.items.length === 0) continue;
+    const model =
+      modelNames.length === 1
+        ? configuredModel(sourceByName.get(modelNames[0])?.parameters)
+        : undefined;
+    if (model === undefined) return new Map();
+    identities.set(modelNames[0], model);
   }
   return identities;
 }

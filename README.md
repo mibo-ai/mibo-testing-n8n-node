@@ -32,7 +32,7 @@ n8n workflow → Mibo Testing node → hosted Mibo
 | Prompt, response, model, and token usage | Conditionally observed | Available when the executed n8n node exposes them in its parameters or output. |
 | Tool calls and arguments | Conditionally observed | AI Agent must have **Return Intermediate Steps** enabled. |
 | AI model and memory sub-nodes | Conditionally observed | Emitted as output-less spans when their parent exposes the connection. |
-| Configured model | Conditionally observed | A language-model span carries the model set in its parameters when it is the only model wired to its agent or chain and the value is a literal. Expressions and masked values emit nothing. This is the configured model, not the model the provider served. |
+| Configured model | Conditionally observed | A language-model span carries the model set in its parameters only when every captured agent or chain in the trace has exactly one wired model with a literal value; otherwise the trace carries none. Expressions and masked values emit nothing. This is the configured model, not the model the provider served. |
 | Exact input consumed by every node | Unavailable | A community node cannot reliably reconstruct inputs across branches, merges, item linking, and sub-nodes. |
 | Per-node timing and workflow latency | Unavailable | Collector POST time is not workflow execution time. |
 | Retry or attempt count | Unavailable | Duplicate outputs and tool calls are not reliable retry evidence. |

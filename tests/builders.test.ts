@@ -525,6 +525,8 @@ describe('resolveModelIdentities', () => {
     ['an expression', { model: '={{ $json.model }}' }],
     ['a masked value', { model: '[REDACTED]' }],
     ['an empty value', { model: { value: '' } }],
+    ['a masked model beside a literal modelName', { model: '[REDACTED]', modelName: 'leak' }],
+    ['an expression beside a literal modelName', { model: '={{ $json.m }}', modelName: 'other' }],
   ])('emits nothing for %s', (_case, parameters) => {
     expect(resolveModelIdentities([agent(), model('LM', parameters)], wire('LM')).size).toBe(0);
   });
@@ -536,6 +538,51 @@ describe('resolveModelIdentities', () => {
       model('LM B', { model: 'gpt-4o-mini' }),
     ];
     expect(resolveModelIdentities(sources, wire('LM A', 'LM B')).size).toBe(0);
+  });
+
+  it('emits nothing for the whole trace when one captured consumer cannot resolve', () => {
+    const connections: WorkflowConnections = {
+      'LM A': { ai_languageModel: [[{ node: 'Agent', type: 'ai_languageModel' }]] },
+      'LM B': { ai_languageModel: [[{ node: 'Agent B', type: 'ai_languageModel' }]] },
+    };
+    const agentB: SpanSource = { ...agent(), nodeName: 'Agent B' };
+    const sources = [
+      agent(),
+      agentB,
+      model('LM A', { model: 'gpt-4o' }),
+      model('LM B', { model: '={{ $json.m }}' }),
+    ];
+    expect(resolveModelIdentities(sources, connections).size).toBe(0);
+  });
+
+  it('emits nothing for a model selector wired to several models', () => {
+    const connections: WorkflowConnections = {
+      'LM A': { ai_languageModel: [[{ node: 'Selector', type: 'ai_languageModel' }]] },
+      'LM B': { ai_languageModel: [[{ node: 'Selector', type: 'ai_languageModel' }]] },
+      Selector: { ai_languageModel: [[{ node: 'Agent', type: 'ai_languageModel' }]] },
+    };
+    const sources = [
+      agent(),
+      model('Selector', {}),
+      model('LM A', { model: 'gpt-4o' }),
+      model('LM B', { model: 'gpt-4o-mini' }),
+    ];
+    expect(resolveModelIdentities(sources, connections).size).toBe(0);
+  });
+
+  it('resolves a model shared by two captured agents once', () => {
+    const connections: WorkflowConnections = {
+      LM: {
+        ai_languageModel: [
+          [
+            { node: 'Agent', type: 'ai_languageModel' },
+            { node: 'Agent B', type: 'ai_languageModel' },
+          ],
+        ],
+      },
+    };
+    const sources = [agent(), { ...agent(), nodeName: 'Agent B' }, model('LM', { model: 'gpt-4o' })];
+    expect([...resolveModelIdentities(sources, connections)]).toEqual([['LM', 'gpt-4o']]);
   });
 
   it('emits nothing when the consumer captured no output', () => {
