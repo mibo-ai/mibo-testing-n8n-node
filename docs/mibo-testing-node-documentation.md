@@ -216,6 +216,8 @@ Turn on **Include Input Data in Output** to append that summary to every origina
 
 If the trace POST failed but the workflow shouldn't error, `_miboTrace.sent` is `false` and `_miboTrace.error` holds the message.
 
+Plan-limit rejections (`AGENT_LIMIT_REACHED`, `TRACE_LIMIT_REACHED`, `UNVERIFIED_TRACE_LIMIT_REACHED`) never fail the node. They return `sent: false` with the message under both **On Error** settings. For `AGENT_LIMIT_REACHED`, Mibo holds the trace as pending. Archive an agent or upgrade, set **Agent ID** to route several workflows to one agent, or set **On Error** to **Continue**. Authentication, validation and network failures still fail the node under **Stop**.
+
 ---
 
 ## Payload size
@@ -275,6 +277,8 @@ The API returns `400 CUSTOM_API_PLATFORM_NOT_FOUND` in these cases:
 | `PAYLOAD_TOO_LARGE` | Trace exceeds the 10 MB limit |
 | `TRACE_TOO_DEEP` | Span fields nest more than 100 levels deep, counting JSON inside strings. The trace is not stored. |
 | `TRACE_LIMIT_REACHED` | A new trace would exceed the plan's monthly trace quota. Replacing an existing trace still succeeds. |
+| `AGENT_LIMIT_REACHED` | The plan has no free agent slot. Mibo holds the trace as pending. The node returns `sent: false` without failing. |
+| `UNVERIFIED_TRACE_LIMIT_REACHED` | The workspace reached the trace limit for unverified emails. The node returns `sent: false` without failing. |
 | `RATE_LIMIT_EXCEEDED` | More than 1000 requests per minute per API key |
 
 ---

@@ -58,6 +58,20 @@ Fixes:
 - Update the assertion in Mibo to match the current display name, or rename the node in n8n to match the assertion.
 - Auto-utility nodes (`Sticky Note`, `No Op`, `Wait`, `Manual Trigger`, `Respond to Webhook`, the Mibo Testing node itself) are excluded by design and never appear in the trace.
 
+### Plan limits (`AGENT_LIMIT_REACHED`, `TRACE_LIMIT_REACHED`)
+
+> `Your plan has no free agent slot, so Mibo holds this trace as pending...`
+
+Plan-limit rejections never stop your workflow, under either **On Error** setting. The node returns `_miboTrace.sent: false` with the message in `_miboTrace.error`, and the rest of the workflow, including the chat reply, completes.
+
+When the agent limit is reached, Mibo holds the trace as pending. To receive traces:
+
+- Archive an agent in Mibo or upgrade your plan.
+- Set **Agent ID** on the node to route several workflows to one agent.
+- Set **On Error** to **Continue** on the node.
+
+`TRACE_LIMIT_REACHED` means the monthly trace quota is used up. `UNVERIFIED_TRACE_LIMIT_REACHED` means the workspace must verify its email.
+
 ### API key issues
 
 > `Mibo rejected the API key.`

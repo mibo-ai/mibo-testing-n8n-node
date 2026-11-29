@@ -31,8 +31,21 @@ export const ERROR_CODES = {
     withoutRestrictions:
       'Could not determine the target agent. Send an agentId in the body, or restrict the API key to a single agent.',
   },
+  AGENT_LIMIT_REACHED:
+    'Your plan has no free agent slot, so Mibo holds this trace as pending and the workflow keeps running. To receive traces: archive an agent in Mibo or upgrade your plan; set Agent ID on this node to route several workflows to one agent; or set On Error to Continue on this node.',
+  TRACE_LIMIT_REACHED:
+    'Your plan has used its monthly trace quota, so Mibo did not store this trace. The workflow keeps running. Upgrade your plan or wait for the next billing period.',
+  UNVERIFIED_TRACE_LIMIT_REACHED:
+    'Your workspace reached the trace limit for unverified emails, so Mibo did not store this trace. The workflow keeps running. Verify your email in Mibo to continue.',
   AUTH_ERROR: 'Internal error while validating the API key. Contact support.',
   INTERNAL_SERVER_ERROR: 'Unexpected server error. Contact support if it persists.',
   PAYLOAD_TOO_LARGE:
     'The trace data is too large to send. Try reducing the number of target nodes or filtering nodes with large outputs (files, images, etc.).',
 } as const;
+
+/** Plan-limit rejections never stop a workflow: the node returns `sent: false` instead of throwing. */
+export const NON_FATAL_LIMIT_CODES: readonly string[] = [
+  'AGENT_LIMIT_REACHED',
+  'TRACE_LIMIT_REACHED',
+  'UNVERIFIED_TRACE_LIMIT_REACHED',
+];

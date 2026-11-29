@@ -801,6 +801,33 @@ describe('MiboTesting.execute', () => {
       expect(trace.error).toContain('Connection refused');
     });
 
+    describe.each([
+      ['AGENT_LIMIT_REACHED', ['archive an agent', 'Agent ID', 'On Error to Continue', 'pending']],
+      ['TRACE_LIMIT_REACHED', ['monthly trace quota']],
+      ['UNVERIFIED_TRACE_LIMIT_REACHED', ['Verify your email']],
+    ])('plan limit %s', (code, phrases) => {
+      it.each([false, true])('returns sent=false without throwing (continueOnFail=%s)', async (continueOnFail) => {
+        mockSendTrace.mockRejectedValue({
+          message: 'Request failed with status code 403',
+          response: { status: 403, data: { error: { code, message: 'server text' } } },
+        });
+        const { mock } = createMockExecuteFunctions({ continueOnFail });
+        const result = await node.execute.call(mock);
+        const trace = result[0][0].json._miboTrace as IDataObject;
+        expect(trace.sent).toBe(false);
+        for (const phrase of phrases) expect(trace.error).toContain(phrase);
+      });
+    });
+
+    it('still throws on an authentication failure when continueOnFail is false', async () => {
+      mockSendTrace.mockRejectedValue({
+        message: 'Unauthorized',
+        response: { status: 401, data: { error: { code: 'UNAUTHORIZED', message: 'bad key' } } },
+      });
+      const { mock } = createMockExecuteFunctions();
+      await expect(node.execute.call(mock)).rejects.toThrow(NodeApiError);
+    });
+
     it('returns only the failed trace summary by default', async () => {
       mockSendTrace.mockRejectedValue({ message: 'Connection refused' });
       const { mock } = createMockExecuteFunctions({
