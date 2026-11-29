@@ -1035,14 +1035,17 @@ describe('MiboTesting.execute', () => {
       });
     });
 
-    it('throws when the Agent ID is unknown to Mibo', async () => {
-      mockSendTrace.mockRejectedValue({
-        message: 'Not found',
-        response: { status: 404, data: { error: { code: 'PLATFORM_NOT_FOUND', message: 'x' } } },
-      });
-      const { mock } = createMockExecuteFunctions();
-      await expect(node.execute.call(mock)).rejects.toThrow(NodeApiError);
-    });
+    it.each(['CUSTOM_API_PLATFORM_NOT_FOUND', 'PLATFORM_NOT_FOUND'])(
+      'throws when the Agent ID is unknown to Mibo (%s)',
+      async (code) => {
+        mockSendTrace.mockRejectedValue({
+          message: 'Bad request',
+          response: { status: 400, data: { error: { code, message: 'x' } } },
+        });
+        const { mock } = createMockExecuteFunctions();
+        await expect(node.execute.call(mock)).rejects.toThrow(NodeApiError);
+      },
+    );
 
     it.each([
       ['a 5xx', { message: 'Bad gateway', response: { status: 502 } }],

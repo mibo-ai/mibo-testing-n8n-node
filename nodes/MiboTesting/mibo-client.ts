@@ -1,5 +1,10 @@
 import type { IDataObject, IExecuteFunctions, IHttpRequestMethods } from 'n8n-workflow';
-import { ERROR_CODES, MAX_PAYLOAD_SIZE_MB, NON_FATAL_LIMIT_CODES } from './constants';
+import {
+  AGENT_NOT_FOUND_CODES,
+  ERROR_CODES,
+  MAX_PAYLOAD_SIZE_MB,
+  NON_FATAL_LIMIT_CODES,
+} from './constants';
 import type { CanonicalTracePayload, MiboErrorResponse, MiboSuccessResponse } from './types';
 
 export function parseErrorResponse(error: unknown): string {
@@ -15,7 +20,7 @@ export function parseErrorResponse(error: unknown): string {
   if (errorData?.error?.code) {
     const code = errorData.error.code;
     let baseMessage: string;
-    if (code === 'PLATFORM_NOT_FOUND') {
+    if (AGENT_NOT_FOUND_CODES.includes(code)) {
       const serverMessage = errorData.error.message || '';
       const hasRestrictions =
         serverMessage.toLowerCase().includes('restricted') ||
@@ -61,7 +66,7 @@ function httpStatus(error: unknown): number | undefined {
  */
 export function isSetupError(error: unknown): boolean {
   const code = (error as { response?: { data?: MiboErrorResponse } }).response?.data?.error?.code;
-  if (code === 'PLATFORM_NOT_FOUND') return true;
+  if (typeof code === 'string' && AGENT_NOT_FOUND_CODES.includes(code)) return true;
   const status = httpStatus(error);
   return status === 401 || status === 403;
 }

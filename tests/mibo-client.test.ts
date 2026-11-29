@@ -63,6 +63,20 @@ describe('parseErrorResponse', () => {
     expect(result).toContain('restricted to specific agents');
   });
 
+  it('explains the code the public trace endpoint sends for an unknown Agent ID', () => {
+    const error = {
+      response: {
+        data: {
+          error: {
+            code: 'CUSTOM_API_PLATFORM_NOT_FOUND',
+            message: 'No authorized agent matches this request.',
+          },
+        },
+      },
+    };
+    expect(parseErrorResponse(error)).toContain('Could not determine the target agent');
+  });
+
   it('handles VALIDATION_ERROR with details', () => {
     const error = {
       response: {

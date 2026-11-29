@@ -55,3 +55,9 @@ export const NON_FATAL_LIMIT_CODES: readonly string[] = [
   'TRACE_LIMIT_REACHED',
   'UNVERIFIED_TRACE_LIMIT_REACHED',
 ];
+
+/** The public trace endpoint answers an Agent ID it cannot resolve with the first code. */
+export const AGENT_NOT_FOUND_CODES: readonly string[] = [
+  'CUSTOM_API_PLATFORM_NOT_FOUND',
+  'PLATFORM_NOT_FOUND',
+];
