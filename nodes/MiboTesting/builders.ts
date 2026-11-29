@@ -297,7 +297,7 @@ export function buildCanonicalTracePayload(
   httpResponseStatus?: number,
   modelIdentities: ReadonlyMap<string, string> = new Map(),
 ): CanonicalTracePayload {
-  const spanIdByNode: Record<string, string> = {};
+  const spanIdByNode: Record<string, string> = Object.create(null);
   for (const s of sources) {
     spanIdByNode[s.nodeName] = randomUUID();
   }

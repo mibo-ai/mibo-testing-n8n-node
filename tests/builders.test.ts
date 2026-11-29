@@ -3,6 +3,7 @@ import type { IExecuteFunctions, INode } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
 import { describe, expect, it } from 'vitest';
 
+import { buildParentMap } from '../nodes/MiboTesting/utils';
 import {
   buildCanonicalTracePayload,
   buildMetadata,
@@ -272,6 +273,32 @@ describe('buildCanonicalTracePayload', () => {
     const payload = buildCanonicalTracePayload(sources, 'wf-1', {}, '', parentMap, [], 201);
     expect(payload.spans[0].attributes['http.response.status_code']).toBe(201);
     expect(payload.spans[1].attributes['http.response.status_code']).toBeUndefined();
+  });
+});
+
+describe('node names that are Object.prototype keys', () => {
+  it('gives every span its own id and parent when nodes are named __proto__ or constructor', () => {
+    const nodeNames = ['__proto__', 'constructor', 'toString'];
+    const sources: SpanSource[] = nodeNames.map((nodeName) => ({
+      nodeName,
+      type: 'n8n-nodes-base.set',
+      status: 'success',
+      items: [{ ok: true }],
+    }));
+    // JSON.parse creates a real own `__proto__` key, as n8n does for a node with that name.
+    const connections = JSON.parse(
+      '{"__proto__":{"main":[[{"node":"constructor","type":"main","index":0}]]},"constructor":{"main":[[{"node":"toString","type":"main","index":0}]]}}',
+    ) as WorkflowConnections;
+    const payload = buildCanonicalTracePayload(
+      sources,
+      'wf-1',
+      {},
+      'platform-1',
+      buildParentMap(connections),
+    );
+    expect(payload.spans.map((span) => typeof span.span_id)).toEqual(['string', 'string', 'string']);
+    expect(payload.spans[1].parent_span_id).toBe(payload.spans[0].span_id);
+    expect(payload.spans[2].parent_span_id).toBe(payload.spans[1].span_id);
   });
 });
 

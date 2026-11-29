@@ -135,7 +135,7 @@ export async function fetchWorkflow(
  * First writer wins, so a node's `main` parent is never overwritten.
  */
 export function buildParentMap(connections: WorkflowConnections): Record<string, string | null> {
-  const parents: Record<string, string | null> = {};
+  const parents: Record<string, string | null> = Object.create(null);
   const setParent = (child: string, parent: string) => {
     if (parents[child] === undefined) {
       parents[child] = parent;
