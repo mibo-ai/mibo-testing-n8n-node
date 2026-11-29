@@ -217,6 +217,50 @@ function redactWithPolicy(value: unknown, policy: RedactionPolicy): RedactionRes
   return { value: redacted, matches: automaticMatches + manualMatches };
 }
 
+const MAX_EMBEDDED_JSON_DEPTH = 5;
+
+// n8n hands a tool's result to the agent as text, so `observation` is usually a JSON string
+// rather than an object. Field-name rules cannot see inside it until it is decoded.
+// The string is decoded, redacted by the policy and encoded again, so its type is unchanged.
+function redactEmbeddedJson(
+  text: string,
+  policy: RedactionPolicy,
+  counter: { matches: number },
+  depth = 0,
+): string {
+  const trimmed = text.trimStart();
+  if (depth >= MAX_EMBEDDED_JSON_DEPTH || (trimmed[0] !== '{' && trimmed[0] !== '[')) return text;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  const decodeNested = (value: unknown): unknown => {
+    if (typeof value === 'string') return redactEmbeddedJson(value, policy, counter, depth + 1);
+    if (Array.isArray(value)) return value.map(decodeNested);
+    if (isObject(value)) {
+      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, decodeNested(v)]));
+    }
+    return value;
+  };
+  const result = redactWithPolicy(decodeNested(parsed), policy);
+  counter.matches += result.matches;
+  return JSON.stringify(result.value);
+}
+
+function redactObservations(item: IDataObject, policy: RedactionPolicy, counter: { matches: number }) {
+  const steps = item.intermediateSteps;
+  if (!Array.isArray(steps)) return item;
+  return {
+    ...item,
+    intermediateSteps: steps.map((step) => {
+      if (!isObject(step) || typeof step.observation !== 'string') return step;
+      return { ...step, observation: redactEmbeddedJson(step.observation, policy, counter) };
+    }),
+  };
+}
+
 export function redactCapture(
   sources: SpanSource[],
   metadata: IDataObject,
@@ -238,11 +282,16 @@ export function redactCapture(
     return result.value;
   };
 
+  const embedded = { matches: 0 };
   const redactedSources = sources.map((source) => ({
     ...source,
     parameters: source.parameters ? (redact(source.parameters) as IDataObject) : undefined,
-    items: source.items.map((item) => redact(item) as IDataObject),
+    items: source.items.map(
+      (item) => redact(redactObservations(item, policy, embedded)) as IDataObject,
+    ),
   }));
+  if (policy.automaticEnabled) automaticMatches += embedded.matches;
+  else manualMatches += embedded.matches;
 
   const protectedMetadata = new Set(['workflowId', 'workflowName', 'timestamp']);
   const userMetadata: IDataObject = {};
