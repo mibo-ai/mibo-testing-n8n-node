@@ -624,6 +624,45 @@ describe('resolveModelIdentities', () => {
     expect(resolveModelIdentities(sources, connections).size).toBe(0);
   });
 
+  it('emits nothing when a sub-node consumer runs on a second model', () => {
+    const connections: WorkflowConnections = {
+      'LM A': { ai_languageModel: [[{ node: 'Agent', type: 'ai_languageModel' }]] },
+      'LM B': { ai_languageModel: [[{ node: 'Fixing Parser', type: 'ai_languageModel' }]] },
+      'Fixing Parser': { ai_outputParser: [[{ node: 'Agent', type: 'ai_outputParser' }]] },
+    };
+    const sources = [
+      agent(),
+      model('Fixing Parser', {}),
+      model('LM A', { model: 'gpt-4o' }),
+      model('LM B', { model: 'gpt-4o-mini' }),
+    ];
+    expect(resolveModelIdentities(sources, connections).size).toBe(0);
+  });
+
+  it('emits nothing when an AI tool consumer, absent from the sources, holds a model', () => {
+    const connections: WorkflowConnections = {
+      'LM A': { ai_languageModel: [[{ node: 'Agent', type: 'ai_languageModel' }]] },
+      'LM B': { ai_languageModel: [[{ node: 'Agent Tool', type: 'ai_languageModel' }]] },
+    };
+    const sources = [agent(), model('LM A', { model: 'gpt-4o' }), model('LM B', { model: 'gpt-4o-mini' })];
+    expect(resolveModelIdentities(sources, connections).size).toBe(0);
+  });
+
+  it('still emits one model when a sub-node consumer runs on the same one', () => {
+    const connections: WorkflowConnections = {
+      LM: {
+        ai_languageModel: [
+          [
+            { node: 'Agent', type: 'ai_languageModel' },
+            { node: 'Fixing Parser', type: 'ai_languageModel' },
+          ],
+        ],
+      },
+    };
+    const sources = [agent(), model('Fixing Parser', {}), model('LM', { model: 'gpt-4o' })];
+    expect([...resolveModelIdentities(sources, connections)]).toEqual([['LM', 'gpt-4o']]);
+  });
+
   it('emits nothing for a model selector wired to several models', () => {
     const connections: WorkflowConnections = {
       'LM A': { ai_languageModel: [[{ node: 'Selector', type: 'ai_languageModel' }]] },

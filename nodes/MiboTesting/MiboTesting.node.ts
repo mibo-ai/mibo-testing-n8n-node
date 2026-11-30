@@ -73,7 +73,8 @@ function readBranches(proxy: ItemsProxy, nodeName: string): INodeExecutionData[]
   const branches: INodeExecutionData[][] = [];
   for (let outputIndex = 0; outputIndex < MAX_BRANCHES; outputIndex++) {
     try {
-      branches.push(proxy.$items(nodeName, outputIndex, 0));
+      // The last run, like every other node: a classifier inside a loop reports its final iteration.
+      branches.push(proxy.$items(nodeName, outputIndex) ?? []);
     } catch {
       break;
     }
@@ -484,7 +485,7 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
             type,
             status: 'success',
             items: itemsJson,
-            ...(branchItems.length && {
+            ...(branchItems.length > 0 && {
               branches: branchItems.map((branch) => branch.map((ni) => ni.json as IDataObject)),
             }),
             parameters,
@@ -532,39 +533,51 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
       ? 'x-request-id'
       : 'executionId';
 
-  const {
-    sources: redactedSources,
-    metadata: redactedMetadata,
-    summary,
-  } = redactCapture(sources, metadata, redactionPolicy);
+  // Capture, redaction and payload building run on third-party data. An unexpected failure there
+  // must not break the workflow, and nothing is sent: an unredacted payload never leaves the node.
+  let prepared;
+  try {
+    prepared = (() => {
+      const {
+        sources: redactedSources,
+        metadata: redactedMetadata,
+        summary,
+      } = redactCapture(sources, metadata, redactionPolicy);
 
-  const parentMap = buildParentMap(connections);
-  const toolCalls = extractToolCalls(redactedSources);
-  const httpResponseStatus = resolveHttpResponseStatus(workflowNodes, parentMap, selfNodeName);
+      const parentMap = buildParentMap(connections);
+      const toolCalls = extractToolCalls(redactedSources);
+      const httpResponseStatus = resolveHttpResponseStatus(workflowNodes, parentMap, selfNodeName);
 
-  const buildPayload = (calls: typeof toolCalls) =>
-    buildCanonicalTracePayload(
-      redactedSources,
-      workflowId,
-      redactedMetadata,
-      platformId,
-      parentMap,
-      calls,
-      httpResponseStatus,
-      resolveModelIdentities(redactedSources, connections),
-    );
-  let tracePayload = buildPayload(toolCalls);
-  // A tool result repeats text the agent output already carries, so a large result can push an
-  // otherwise acceptable trace over the size limit. The results are dropped before the trace is.
-  if (calculatePayloadSize(tracePayload) > MAX_PAYLOAD_SIZE_MB * 1024 * 1024) {
-    tracePayload = buildPayload(
-      toolCalls.map(({ name, arguments: args, agentNodeName }) => ({
-        name,
-        arguments: args,
-        agentNodeName,
-      })),
-    );
+      const buildPayload = (calls: typeof toolCalls) =>
+        buildCanonicalTracePayload(
+          redactedSources,
+          workflowId,
+          redactedMetadata,
+          platformId,
+          parentMap,
+          calls,
+          httpResponseStatus,
+          resolveModelIdentities(redactedSources, connections),
+        );
+      let tracePayload = buildPayload(toolCalls);
+      // A tool result repeats text the agent output already carries, so a large result can push an
+      // otherwise acceptable trace over the size limit. The results are dropped before the trace is.
+      if (calculatePayloadSize(tracePayload) > MAX_PAYLOAD_SIZE_MB * 1024 * 1024) {
+        tracePayload = buildPayload(
+          toolCalls.map(({ name, arguments: args, agentNodeName }) => ({
+            name,
+            arguments: args,
+            agentNodeName,
+          })),
+        );
+      }
+
+      return { redactedSources, summary, toolCalls, tracePayload };
+    })();
+  } catch {
+    return notSentOutput.call(this, 'The trace could not be prepared, so nothing was sent.');
   }
+  const { redactedSources, summary, toolCalls, tracePayload } = prepared;
 
   // Agents that have tools wired but won't expose them (returnIntermediateSteps off).
   // Distinct from an agent that simply didn't call a tool this run.
@@ -655,9 +668,9 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
       });
     }
   } catch (error: unknown) {
-    // A plan limit is a billing state, not a fault: the user's workflow must finish under any On Error setting.
     const errorMessage = parseErrorResponse(error);
-    // Only a setup mistake (rejected key, bad Agent ID) throws. An outage of Mibo must not break the workflow.
+    // A plan limit is a billing state and an outage of Mibo is not the user's fault: neither may break the
+    // workflow under any On Error setting. Only a setup mistake (rejected key, bad Agent ID) throws.
     if (isPlanLimitError(error) || !isSetupError(error))
       return notSentOutput.call(this, errorMessage);
     const isPayloadTooLarge = errorMessage.toLowerCase().includes('too large');

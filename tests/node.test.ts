@@ -15,7 +15,13 @@ vi.mock('../nodes/MiboTesting/mibo-client', async (importOriginal) => {
   };
 });
 
+vi.mock('../nodes/MiboTesting/redaction', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../nodes/MiboTesting/redaction')>();
+  return { ...actual, redactCapture: vi.fn(actual.redactCapture) };
+});
+
 import { sendTrace } from '../nodes/MiboTesting/mibo-client';
+import { redactCapture } from '../nodes/MiboTesting/redaction';
 const mockSendTrace = vi.mocked(sendTrace);
 
 interface MockOverrides {
@@ -1058,6 +1064,18 @@ describe('MiboTesting.execute', () => {
       const { mock } = createMockExecuteFunctions();
       const result = await node.execute.call(mock);
       expect(result[0][0].json._miboTrace).toMatchObject({ sent: false });
+    });
+
+    it('fails closed with sent=false when redaction throws, and sends nothing', async () => {
+      vi.mocked(redactCapture).mockImplementationOnce(() => {
+        throw new RangeError('Maximum call stack size exceeded');
+      });
+      const { mock } = createMockExecuteFunctions();
+      const result = await node.execute.call(mock);
+      const trace = result[0][0].json._miboTrace as IDataObject;
+      expect(trace.sent).toBe(false);
+      expect(trace.error).not.toContain('Maximum call stack');
+      expect(mockSendTrace).not.toHaveBeenCalled();
     });
 
     it('preserves the HTTP status code on the thrown NodeApiError', async () => {

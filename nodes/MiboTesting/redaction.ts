@@ -241,7 +241,8 @@ function redactEmbeddedValue(
       return value;
     }
     const result = redactWithPolicy(
-      redactEmbeddedValue(parsed, policy, counter, depth + 1),
+      // JSON.parse accepts nesting far deeper than the recursive walks below survive.
+      redactEmbeddedValue(limitDepth(parsed), policy, counter, depth + 1),
       policy,
     );
     counter.matches += result.matches;
@@ -281,7 +282,9 @@ export function redactCapture(
   let automaticMatches = 0;
   let manualMatches = 0;
 
-  const redact = (value: unknown): unknown => {
+  // Every walk below is recursive, so captured data is depth-capped before any of them runs.
+  const redact = (input: unknown): unknown => {
+    const value = limitDepth(input);
     const result = redactWithPolicy(value, policy);
     if (policy.automaticEnabled) {
       const automatic = automaticRedaction(value);
@@ -296,7 +299,7 @@ export function redactCapture(
 
   const embedded = { matches: 0 };
   const redactItem = (item: IDataObject): IDataObject =>
-    redact(redactObservations(item, policy, embedded)) as IDataObject;
+    redact(redactObservations(limitDepth(item) as IDataObject, policy, embedded)) as IDataObject;
   const redactedSources = sources.map((source) => ({
     ...source,
     parameters: source.parameters ? (redact(source.parameters) as IDataObject) : undefined,

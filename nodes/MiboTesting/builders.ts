@@ -135,7 +135,7 @@ function configuredModel(parameters: IDataObject | undefined): string | undefine
 
 /**
  * The configured model of each language-model sub-node, keyed by node name. Wiring cannot
- * show which of several models ran, so every captured consumer must resolve to exactly one
+ * show which of several models ran, so every consumer that ran, sub-nodes and tools included, must resolve to exactly one
  * literal model. Otherwise the trace gets none, because a partial answer would let Mibo treat
  * model capture as complete.
  */
@@ -157,7 +157,14 @@ export function resolveModelIdentities(
   const identities = new Map<string, string>();
   for (const [consumerName, modelNames] of modelsByConsumer) {
     const consumer = sourceByName.get(consumerName);
-    if (consumer?.status !== 'success' || consumer.items.length === 0) continue;
+    // A consumer outside the sources is an AI tool: it may have run, so its models cannot be ruled out.
+    if (consumer === undefined) return new Map();
+    if (consumer.status !== 'success') continue;
+    // A sub-node never has output, so it counts when it ran. A main-graph consumer counts when it captured output.
+    const isSubNode = Object.keys(connections[consumerName] ?? {}).some((type) =>
+      type.startsWith('ai_'),
+    );
+    if (consumer.items.length === 0 && !isSubNode) continue;
     const modelSource = sourceByName.get(modelNames[0]);
     // A model that did not run (its agent had pinned data) has no identity to report.
     const model =

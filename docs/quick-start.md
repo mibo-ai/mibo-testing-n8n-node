@@ -68,7 +68,6 @@ When the agent limit is reached, Mibo holds the trace as pending. To receive tra
 
 - Archive an agent in Mibo or upgrade your plan.
 - Set **Agent ID** on the node to route several workflows to one agent.
-- Set **On Error** to **Continue** on the node.
 
 `TRACE_LIMIT_REACHED` means the monthly trace quota is used up. `UNVERIFIED_TRACE_LIMIT_REACHED` means the workspace must verify its email.
 

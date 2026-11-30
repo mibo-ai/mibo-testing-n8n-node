@@ -67,7 +67,7 @@ API keys are stored as password fields and never logged.
 |--------|--------------|-------|
 | Node name, type, parameters, and captured output | Observed | Sent in canonical spans when the supported n8n APIs expose them. |
 | Prompt, response, model, and token usage | Conditional | Depends on the executed node exposing those values in parameters or output. |
-| Configured model | Conditionally observed | A language-model span carries the model set in its parameters only when every captured agent or chain in the trace has exactly one wired model with a literal value. Expressions and masked values emit nothing. This is the configured model, not the model the provider served. |
+| Configured model | Conditional | A language-model span carries the model set in its parameters only when every consumer that ran, sub-nodes and AI tools included, has exactly one wired model with a literal value, and all consumers use the same model. Expressions and masked values emit nothing. This is the configured model, not the model the provider served. |
 | Tool calls and arguments | Conditional | Enable **Return Intermediate Steps** on the AI Agent. |
 | Exact node inputs, timing, and retries | Unavailable | The community node cannot access these reliably through supported APIs. |
 
@@ -221,7 +221,7 @@ Turn on **Include Input Data in Output** to append that summary to every origina
 
 If the trace POST failed but the workflow shouldn't error, `_miboTrace.sent` is `false` and `_miboTrace.error` holds the message.
 
-Plan-limit rejections (`AGENT_LIMIT_REACHED`, `TRACE_LIMIT_REACHED`, `UNVERIFIED_TRACE_LIMIT_REACHED`) never fail the node. They return `sent: false` with the message under both **On Error** settings. For `AGENT_LIMIT_REACHED`, Mibo holds the trace as pending. Archive an agent or upgrade, set **Agent ID** to route several workflows to one agent, or set **On Error** to **Continue**. Authentication, validation and network failures still fail the node under **Stop**.
+Plan-limit rejections (`AGENT_LIMIT_REACHED`, `TRACE_LIMIT_REACHED`, `UNVERIFIED_TRACE_LIMIT_REACHED`) never fail the node. They return `sent: false` with the message under both **On Error** settings. For `AGENT_LIMIT_REACHED`, Mibo holds the trace as pending. Archive an agent or upgrade, set **Agent ID** to route several workflows to one agent. Mibo-side failures never break the workflow: a `5xx`, a `429`, a timeout, a network error, and a `2xx` that is not JSON or has no `X-Mibo-Trace-Id` all return `_miboTrace.sent: false` under both **On Error** settings. A rejected API key (`401` or `403`) and an unknown agent (`PLATFORM_NOT_FOUND`, `CUSTOM_API_PLATFORM_NOT_FOUND`) throw. An invalid credential URL and a failing Agent ID expression throw as configuration errors.
 
 ---
 

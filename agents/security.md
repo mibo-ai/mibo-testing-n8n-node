@@ -8,7 +8,7 @@ The node observes a workflow; it does **not** participate in it.
 
 - The node returns one `_miboTrace` summary by default so captured workflow data is not repeated in the output pane.
 - When `Include Input Data in Output` is enabled, every input item flows to output unchanged and in order; `_miboTrace` is the only addition.
-- If the trace POST fails and `continueOnFail()` is enabled, use the configured output mode and surface the clean message in `_miboTrace.error`. Otherwise throw the appropriate n8n error.
+- Mibo-side failures never break the workflow, under either On Error setting: 5xx, 429, a timeout, a network error, and a 2xx that is non-JSON or lacks `X-Mibo-Trace-Id` return `_miboTrace.sent: false` with the clean message in `_miboTrace.error`. Only 401/403 and an unknown agent (`PLATFORM_NOT_FOUND`, `CUSTOM_API_PLATFORM_NOT_FOUND`) throw, plus config errors (invalid credential URL, failing Agent ID expression).
 
 ## n8n HTTP helpers only
 
@@ -60,4 +60,4 @@ The node observes a workflow; it does **not** participate in it.
 - Errors raised by this node must be actionable: include what failed and how to fix it.
 - **HTTP failures wrap in `NodeApiError`** (preserves status code + response body for the user); the node's own validation/config errors use `NodeOperationError`. See `agents/n8n-guidelines.md` → "Errors".
 - Don't echo the upstream error verbatim if it leaks internals — set a clean `message`/`description`. Note `NodeApiError` may override your `message` with generic copy for recognised connection codes (ECONNREFUSED, ETIMEDOUT…); only `description` is reliably preserved, so keep the actionable guidance there. `NodeApiError` keeps the original error as context for the UI, so don't put secrets in the request that produced it (we don't — headers are per-request).
-- Don't swallow errors silently. Either throw, or surface them via `_miboTrace.error` when `continueOnFail()` is on.
+- Don't swallow errors silently. Either throw a setup error, or surface a Mibo-side failure via `_miboTrace.error` with `sent: false`.
