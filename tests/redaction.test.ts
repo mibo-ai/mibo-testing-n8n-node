@@ -289,6 +289,9 @@ describe('maskPii', () => {
     '1234 5678 9012 3456 7890 1234',
     '5491155551234',
     '612345678',
+    'seq 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20',
+    'dates 2026 11 30 2026 12 01 2026 12 02',
+    '2026-11-30 2026-12-01 2026-12-02',
     '2024-2025 season, 1000-2000 units',
     'pages 12 2020-2030',
   ])('leaves %s unchanged', (input) => {
@@ -329,6 +332,8 @@ describe('phone-shaped keys', () => {
             {
               wa_id: '5491155551234',
               from: '5491155551234',
+              recipient_id: '5491155551234',
+              range: { from: 1732960000 },
               contacts: [{ phone: 34612345678, order_id: 5491155551234 }],
               display_phone_number: '34 612 345 678',
               mobile: 'n/a',
@@ -341,7 +346,9 @@ describe('phone-shaped keys', () => {
     );
     expect(result.sources[0].items[0]).toEqual({
       wa_id: '[phone]',
-      from: '5491155551234',
+      from: '[phone]',
+      recipient_id: '[phone]',
+      range: { from: 1732960000 },
       contacts: [{ phone: '[phone]', order_id: 5491155551234 }],
       display_phone_number: '[phone]',
       mobile: 'n/a',

@@ -90,6 +90,8 @@ const PHONE_KEYS = new Set([
   'whatsapp',
   'whatsappnumber',
   'waid',
+  'from',
+  'recipientid',
   'msisdn',
   'displayphonenumber',
 ]);
@@ -134,6 +136,13 @@ function maskCardWindows(run: string, next: string | undefined): { value: string
   const digitAt: number[] = [];
   for (let i = 0; i < run.length; i++) if (run[i] >= '0' && run[i] <= '9') digitAt.push(i);
   const digits = digitAt.map((i) => run[i]).join('');
+  // Real card formatting has at most five groups (4-4-4-4 or 4-6-5), so a longer window is a
+  // list of numbers such as `1 2 3 4 ...` or a run of dates.
+  const groupOf: number[] = [];
+  for (let d = 0, group = -1; d < digitAt.length; d++) {
+    if (d === 0 || digitAt[d] - digitAt[d - 1] > 1) group++;
+    groupOf.push(group);
+  }
   const startsGroup = (d: number) => d === 0 || digitAt[d] - digitAt[d - 1] > 1;
   const endsGroup = (d: number) => d === digits.length - 1 || digitAt[d + 1] - digitAt[d] > 1;
   let out = '';
@@ -143,6 +152,7 @@ function maskCardWindows(run: string, next: string | undefined): { value: string
     if (!startsGroup(d) || !'23456'.includes(digits[d])) continue;
     for (let length = 13; length <= 19 && d + length <= digits.length; length++) {
       if (!endsGroup(d + length - 1)) continue;
+      if (groupOf[d + length - 1] - groupOf[d] >= 5) break;
       if (!isPaymentCard(digits, d, length)) continue;
       out += run.slice(cursor, digitAt[d]) + PII_MARKERS.card;
       cursor = digitAt[d + length - 1] + 1;
@@ -182,8 +192,14 @@ export function maskPii(text: string): RedactionResult {
 
 // A bare-digit phone, such as a WhatsApp `wa_id`, cannot be told from an ID by its shape. Its key
 // is the signal.
-function maskPhoneKeyValue(value: unknown): RedactionResult | undefined {
-  if (typeof value === 'number' && Number.isInteger(value) && value > 0) {
+function maskPhoneKeyValue(key: string, value: unknown): RedactionResult | undefined {
+  // `from` is also a range start, such as an epoch timestamp, so only its string form is a phone.
+  if (
+    typeof value === 'number' &&
+    normalizeKey(key) !== 'from' &&
+    Number.isInteger(value) &&
+    value > 0
+  ) {
     const length = String(value).length;
     return length >= 7 && length <= 15 ? { value: PII_MARKERS.phone, matches: 1 } : undefined;
   }
@@ -242,7 +258,7 @@ function automaticRedaction(value: unknown, scope: AutomaticScope): RedactionRes
       continue;
     }
     const phone =
-      scope.pii && PHONE_KEYS.has(normalizeKey(key)) ? maskPhoneKeyValue(entry) : undefined;
+      scope.pii && PHONE_KEYS.has(normalizeKey(key)) ? maskPhoneKeyValue(key, entry) : undefined;
     const result = phone ?? automaticRedaction(entry, scope);
     redacted[key] = result.value;
     matches += result.matches;
