@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.0](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.1.0...n8n-nodes-mibo-testing-v2.2.0) (2026-11-30)
+
+
+### Features
+
+* **node:** mask email, phone and card numbers by default ([#30](https://github.com/mibo-ai/mibo-testing-n8n-node/issues/30)) ([51c5669](https://github.com/mibo-ai/mibo-testing-n8n-node/commit/51c56697da42e625cd358d4e6e789dea0db72a04))
+
 ## [2.1.0](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.0.4...n8n-nodes-mibo-testing-v2.1.0) (2026-11-30)
 
 
