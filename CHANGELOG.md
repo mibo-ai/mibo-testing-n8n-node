@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.1.0](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.0.4...n8n-nodes-mibo-testing-v2.1.0) (2026-11-30)
+
+
+### Features
+
+* **credentials:** add optional Mibo API URL field ([#23](https://github.com/mibo-ai/mibo-testing-n8n-node/issues/23)) ([fd7fce3](https://github.com/mibo-ai/mibo-testing-n8n-node/commit/fd7fce34b7aea058ce2634edf9be2720de07faa4))
+* **node:** capture model identity, tool results, Text Classifier and Sentiment replies, and plan limits; Mibo-side failures never break the workflow ([fb308f5](https://github.com/mibo-ai/mibo-testing-n8n-node/commit/fb308f56f0272cbbccb97f324aa7e1723247bdd5))
+
+
+### Bug Fixes
+
+* **node:** do not mark IF/Switch/Filter nodes that ran as skipped ([#25](https://github.com/mibo-ai/mibo-testing-n8n-node/issues/25)) ([0433ad5](https://github.com/mibo-ai/mibo-testing-n8n-node/commit/0433ad5f68d1dfc38d436e91868dec93e88ae143))
+* **node:** say the n8n API key was rejected when n8n answers 401 or 403 ([#24](https://github.com/mibo-ai/mibo-testing-n8n-node/issues/24)) ([45b661a](https://github.com/mibo-ai/mibo-testing-n8n-node/commit/45b661a89b08b1019869ed5ae38851d5750b42cf))
+
 ## [2.0.4](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.0.3...n8n-nodes-mibo-testing-v2.0.4) (2026-11-29)
 
 
