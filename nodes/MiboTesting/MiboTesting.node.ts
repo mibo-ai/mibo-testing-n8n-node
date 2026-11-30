@@ -198,7 +198,7 @@ export class MiboTesting implements INodeType {
         noDataExpression: true,
         default: true,
         description:
-          'Whether to mask email addresses, phone numbers, and payment card numbers found in any captured text before sending the trace. Turn off only if you need raw values and accept that personal data is stored in Mibo Testing.',
+          'Whether to mask email addresses, payment card numbers, and phone numbers before sending the trace. Phones are masked with a + country code, in US layouts, in Spain, Argentina, Mexico and Brazil local layouts, and as WhatsApp IDs; bare digits are masked only under phone-named keys such as phone or wa_id. Turn off only if you need raw values and accept that personal data is stored in Mibo Testing.',
         hint: 'Enabled by default, including for existing workflows. Masks values as [email], [phone], and [card].',
       },
       {

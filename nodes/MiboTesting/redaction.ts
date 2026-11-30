@@ -57,16 +57,47 @@ export const PII_MARKERS = {
 // version string. Each local part and run is bounded, so a long input cannot cause backtracking.
 const EMAIL_PATTERN =
   /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?){0,6}\.[A-Za-z]{2,24}(?![A-Za-z0-9-])/g;
-// A `+` country code followed by 8 to 15 digits, with optional spaces, dots, dashes or parentheses.
-const INTERNATIONAL_PHONE_PATTERN = /(?<![\w+])\+\d[\d\s().-]{6,22}\d(?!\w)/g;
+// A `+` country code and 8 to 15 digits. The digit count bounds the match, so a number, postal
+// code or date after the phone is left alone. Newlines and tabs never join digit groups.
+const INTERNATIONAL_PHONE_PATTERN = /(?<![\w+])\+\d(?:[ ()-]{0,3}\d){7,14}(?!\w)/g;
 // `(555) 123-4567`, `555-123-4567`, `555.123.4567` and `555 123 4567`.
 const NATIONAL_PHONE_PATTERN = /(?<![\w.+-])(?:\(\d{3}\)\s?|\d{3}[\s.-])\d{3}[\s.-]\d{4}(?![\w-])/g;
-const CARD_PATTERN = /(?<![\w-])\d(?:[ -]?\d){12,18}(?![\w-])/g;
+// Local layouts that carry a separator or parenthesis, which tells them apart from plain IDs.
+// Spain: `612 345 678` and `612 34 56 78`, starting 6 to 9.
+const SPAIN_PHONE_PATTERN =
+  /(?<![\w.,+-])[6-9]\d{2}(?:([ .-])\d{3}\1\d{3}|([ .-])\d{2}\2\d{2}\2\d{2})(?!\w|[.,-]\d)/g;
+// Argentina: `11 5555-1234`, `15 5555-1234`, `011 5555-1234`, `(011) 4555-1234`, `54 9 11 5555-1234`.
+// Brazil: `(11) 91234-5678` and `11 91234-5678`. Mexico: `55 1234 5678` for area codes 55, 33, 81.
+const LATAM_PHONE_PATTERN =
+  /(?<![\w.,+-])(?:(?:\(0?\d{2,4}\)[ -]?|(?:11|15|0\d{2,4})[ -])\d{4}-\d{4}|54 9[ -]\d{2,4}[ -]\d{4}[ -]?\d{4}|(?:\(\d{2}\)[ -]?|\d{2} )9\d{4}-\d{4}|\(?(?:55|33|81)\)?[ -]\d{4}[ -]\d{4})(?![\w-]|[.,]\d)/g;
+// WhatsApp identifiers: `5491155551234@s.whatsapp.net`, group `…-1612345678@g.us`, `wa.me/…`.
+const WHATSAPP_JID_PATTERN =
+  /(?<![\w-])\d{7,15}(?:-\d{1,20})?@(?:s\.whatsapp\.net|c\.us|g\.us)(?![\w-])/g;
+const WHATSAPP_LINK_PATTERN = /(?<=wa\.me\/)\d{8,15}(?!\d)/g;
+// A run of digits with single or double spaces or dashes inside. The run is scanned for card
+// windows afterwards, so neighbouring numbers such as an expiry, a CVV or a leading ID cannot hide a
+// card.
+const DIGIT_RUN_PATTERN = /(?<![\w+-])\d(?:[ -]{0,2}\d)*/g;
+const PHONE_KEYS = new Set([
+  'phone',
+  'phonenumber',
+  'telephone',
+  'telefono',
+  'celular',
+  'movil',
+  'mobile',
+  'mobilephone',
+  'whatsapp',
+  'whatsappnumber',
+  'waid',
+  'msisdn',
+  'displayphonenumber',
+]);
 
-function luhnValid(digits: string): boolean {
+function luhnValid(digits: string, start: number, length: number): boolean {
   let sum = 0;
-  for (let i = 0; i < digits.length; i++) {
-    let digit = Number(digits[digits.length - 1 - i]);
+  for (let i = 0; i < length; i++) {
+    let digit = digits.charCodeAt(start + length - 1 - i) - 48;
     if (i % 2 === 1) {
       digit *= 2;
       if (digit > 9) digit -= 9;
@@ -78,13 +109,15 @@ function luhnValid(digits: string): boolean {
 
 // The issuer prefix and length rule out long numeric IDs and epoch timestamps that happen to
 // pass the Luhn check.
-function isPaymentCard(digits: string): boolean {
-  const length = digits.length;
-  const prefix2 = Number(digits.slice(0, 2));
-  const prefix3 = Number(digits.slice(0, 3));
-  const prefix4 = Number(digits.slice(0, 4));
+function isPaymentCard(digits: string, start: number, length: number): boolean {
+  // Most windows in a long digit run fail on length alone, so skip the prefix parsing for them.
+  const first = digits[start];
+  if (first === '4' ? length !== 13 && length !== 16 && length !== 19 : length < 14) return false;
+  const prefix2 = Number(digits.slice(start, start + 2));
+  const prefix3 = Number(digits.slice(start, start + 3));
+  const prefix4 = Number(digits.slice(start, start + 4));
   const issuer =
-    (digits[0] === '4' && (length === 13 || length === 16 || length === 19)) ||
+    (digits[start] === '4' && (length === 13 || length === 16 || length === 19)) ||
     (length === 16 && ((prefix2 >= 51 && prefix2 <= 55) || (prefix4 >= 2221 && prefix4 <= 2720))) ||
     (length === 15 && (prefix2 === 34 || prefix2 === 37)) ||
     (length === 14 && (prefix2 === 36 || prefix2 === 38 || (prefix3 >= 300 && prefix3 <= 305))) ||
@@ -92,7 +125,33 @@ function isPaymentCard(digits: string): boolean {
       length <= 19 &&
       (prefix4 === 6011 || prefix2 === 65 || (prefix3 >= 644 && prefix3 <= 649))) ||
     (length >= 16 && length <= 19 && prefix2 === 35);
-  return issuer && luhnValid(digits);
+  return issuer && luhnValid(digits, start, length);
+}
+
+function maskCardWindows(run: string, next: string | undefined): { value: string; count: number } {
+  // A run that continues into letters is part of a token such as a hex ID.
+  if (next !== undefined && /[A-Za-z_]/.test(next)) return { value: run, count: 0 };
+  const digitAt: number[] = [];
+  for (let i = 0; i < run.length; i++) if (run[i] >= '0' && run[i] <= '9') digitAt.push(i);
+  const digits = digitAt.map((i) => run[i]).join('');
+  const startsGroup = (d: number) => d === 0 || digitAt[d] - digitAt[d - 1] > 1;
+  const endsGroup = (d: number) => d === digits.length - 1 || digitAt[d + 1] - digitAt[d] > 1;
+  let out = '';
+  let cursor = 0;
+  let count = 0;
+  for (let d = 0; d < digits.length; d++) {
+    if (!startsGroup(d) || !'23456'.includes(digits[d])) continue;
+    for (let length = 13; length <= 19 && d + length <= digits.length; length++) {
+      if (!endsGroup(d + length - 1)) continue;
+      if (!isPaymentCard(digits, d, length)) continue;
+      out += run.slice(cursor, digitAt[d]) + PII_MARKERS.card;
+      cursor = digitAt[d + length - 1] + 1;
+      count++;
+      d += length - 1;
+      break;
+    }
+  }
+  return { value: out + run.slice(cursor), count };
 }
 
 export function maskPii(text: string): RedactionResult {
@@ -102,16 +161,35 @@ export function maskPii(text: string): RedactionResult {
     return marker;
   };
   let value = text;
-  if (value.includes('@')) value = value.replace(EMAIL_PATTERN, () => mask(PII_MARKERS.email));
-  value = value.replace(CARD_PATTERN, (candidate) =>
-    isPaymentCard(candidate.replace(/\D/g, '')) ? mask(PII_MARKERS.card) : candidate,
-  );
-  value = value.replace(INTERNATIONAL_PHONE_PATTERN, (candidate) => {
-    const digits = candidate.replace(/\D/g, '').length;
-    return digits >= 8 && digits <= 15 ? mask(PII_MARKERS.phone) : candidate;
+  if (value.includes('@')) {
+    value = value.replace(WHATSAPP_JID_PATTERN, () => mask(PII_MARKERS.phone));
+    value = value.replace(EMAIL_PATTERN, () => mask(PII_MARKERS.email));
+  }
+  value = value.replace(DIGIT_RUN_PATTERN, (run, offset: number, whole: string) => {
+    const result = maskCardWindows(run, whole[offset + run.length]);
+    matches += result.count;
+    return result.value;
   });
+  value = value.replace(INTERNATIONAL_PHONE_PATTERN, () => mask(PII_MARKERS.phone));
   value = value.replace(NATIONAL_PHONE_PATTERN, () => mask(PII_MARKERS.phone));
+  value = value.replace(SPAIN_PHONE_PATTERN, () => mask(PII_MARKERS.phone));
+  value = value.replace(LATAM_PHONE_PATTERN, () => mask(PII_MARKERS.phone));
+  if (value.includes('wa.me/')) {
+    value = value.replace(WHATSAPP_LINK_PATTERN, () => mask(PII_MARKERS.phone));
+  }
   return { value, matches };
+}
+
+// A bare-digit phone, such as a WhatsApp `wa_id`, cannot be told from an ID by its shape. Its key
+// is the signal.
+function maskPhoneKeyValue(value: unknown): RedactionResult | undefined {
+  if (typeof value === 'number' && Number.isInteger(value) && value > 0) {
+    const length = String(value).length;
+    return length >= 7 && length <= 15 ? { value: PII_MARKERS.phone, matches: 1 } : undefined;
+  }
+  if (typeof value !== 'string' || !/^\+?[\d ()-]+$/.test(value)) return undefined;
+  const length = value.replace(/\D/g, '').length;
+  return length >= 7 && length <= 15 ? { value: PII_MARKERS.phone, matches: 1 } : undefined;
 }
 
 function normalizeKey(key: string): string {
@@ -163,7 +241,9 @@ function automaticRedaction(value: unknown, scope: AutomaticScope): RedactionRes
       matches++;
       continue;
     }
-    const result = automaticRedaction(entry, scope);
+    const phone =
+      scope.pii && PHONE_KEYS.has(normalizeKey(key)) ? maskPhoneKeyValue(entry) : undefined;
+    const result = phone ?? automaticRedaction(entry, scope);
     redacted[key] = result.value;
     matches += result.matches;
   }
