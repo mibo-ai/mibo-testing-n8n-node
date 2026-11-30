@@ -283,7 +283,9 @@ export async function resolveWorkflow(
   });
 }
 
-export function findRequestIdInData(data: IDataObject): string | undefined {
+export function findRequestIdInData(data: IDataObject, depth = 0): string | undefined {
+  if (depth >= MAX_JSON_DEPTH) return undefined;
+
   if (data.headers) {
     const requestId = extractRequestIdFromHeaders(data.headers as IDataObject);
     if (requestId) {
@@ -293,7 +295,7 @@ export function findRequestIdInData(data: IDataObject): string | undefined {
 
   for (const value of Object.values(data)) {
     if (value && typeof value === 'object' && !Array.isArray(value)) {
-      const requestId = findRequestIdInData(value as IDataObject);
+      const requestId = findRequestIdInData(value as IDataObject, depth + 1);
       if (requestId) {
         return requestId;
       }

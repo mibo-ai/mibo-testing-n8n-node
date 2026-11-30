@@ -84,6 +84,14 @@ describe('findRequestIdInData', () => {
     expect(findRequestIdInData(data)).toBe('deep-id');
   });
 
+  it('does not overflow the stack on very deeply nested data', () => {
+    let deep: Record<string, unknown> = { headers: { 'x-request-id': 'too-deep' } };
+    for (let i = 0; i < 10_000; i++) deep = { child: deep };
+    expect(() => findRequestIdInData(deep)).not.toThrow();
+    expect(findRequestIdInData(deep)).toBeUndefined();
+    expect(findRequestIdInData({ a: { b: { headers: { 'x-request-id': 'shallow' } } }, deep })).toBe('shallow');
+  });
+
   it('returns undefined when no headers present', () => {
     const data = { body: 'hello', status: 200 };
     expect(findRequestIdInData(data)).toBeUndefined();
