@@ -96,10 +96,11 @@ If neither source is available, the node errors with a link to <https://docs.mib
 | **Request ID Override** | Optional override for the `x-request-id` used to correlate this trace. Leave empty to detect it from incoming webhook headers, falling back to the n8n execution ID. Mibo stores one trace per request ID, so a constant value makes every later execution a no-op: use a value that is unique per execution. |
 | **Include Metadata** | Add environment, version, and custom fields to the trace metadata. |
 | **Automatic Sensitive Data Protection** | Enabled by default. Replaces common secret-bearing keys and safe name patterns such as `databasePassword`, `myApiKey`, `aiKey`, `openAiKey`, authorization headers, cookies, access tokens, refresh tokens, and private keys with `[REDACTED]` before transmission. Token-usage metrics such as `promptTokens` and `totalTokens` are preserved. |
+| **Mask Personal Data** | Enabled by default, including for workflows saved before this setting existed. Masks email addresses as `[email]`, phone numbers as `[phone]`, and payment card numbers as `[card]` in every captured string: inputs, outputs, tool arguments, tool results, the JSON strings inside them, and metadata. Phone numbers are matched when they start with `+` and a country code, or follow the `555-123-4567` and `(555) 123-4567` layouts. Card numbers must pass the Luhn check and have a known issuer prefix and length. UUIDs, trace and request IDs, timestamps, prices, order numbers, and version strings are left unchanged. Numbers that are not strings are not inspected. Turn it off only if you need raw values and accept that personal data is stored in Mibo Testing. |
 | **Custom Sensitive Data Protection** | Disabled by default. Enables custom field paths for customer or identity data. |
 | **Fields to Protect** | Repeatable dot-separated paths shown when Custom Sensitive Data Protection is enabled, such as `customer.email` or `customers.*.email`. Arrays are traversed transparently. |
 
-Sensitive data protection is applied locally to cloned node parameters, outputs, tool arguments, tool results, and user-provided metadata before the canonical trace is serialized or sent. Node names, workflow identifiers, correlation headers, and the returned `_miboTrace` summary are not protected or mutated. When input passthrough is enabled, original input items are returned unchanged and are not covered by output redaction. Automatic and custom rules are independent; enabling both applies their union. Invalid paths stop the transmission instead of falling back to an unprotected payload.
+Sensitive data protection is applied locally to cloned node parameters, outputs, tool arguments, tool results, and user-provided metadata before the canonical trace is serialized or sent. Node names, workflow identifiers, correlation headers, and the returned `_miboTrace` summary are not protected or mutated. When input passthrough is enabled, original input items are returned unchanged and are not covered by output redaction. Automatic rules, personal data masking, and custom rules are independent; enabling several applies their union. Personal data masking applies even when Automatic Sensitive Data Protection is off. Invalid paths stop the transmission instead of falling back to an unprotected payload.
 
 Custom paths use a deep search within each captured value; they are not a pick for one field. A path such as `customer.email` protects every occurrence of that sequence at any depth, including `metadata.customer.email`. To protect only a specific branch, include it in the path, such as `metadata.customer.email`. A single field name such as `email` matches every `email` field at any depth, while `customers.*.email` matches `email` inside every element of `customers`.
 
@@ -140,6 +141,7 @@ The node returns one structured summary by default, without repeating the input 
     },
     "redaction": {
       "automaticEnabled": true,
+      "piiEnabled": true,
       "manualEnabled": false,
       "valuesRedacted": 1
     },

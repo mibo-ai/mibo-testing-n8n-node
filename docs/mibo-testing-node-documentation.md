@@ -49,6 +49,7 @@ API keys are stored as password fields and never logged.
 | **Request ID Override** | Optional override for the `x-request-ID` used to correlate this trace. Leave empty to detect it from incoming webhook headers, falling back to the n8n execution ID. |
 | **Include Metadata** | When on, exposes a Metadata collection with **Environment**, **Version**, and **Additional Fields** (JSON). |
 | **Automatic Sensitive Data Protection** | Enabled by default. Protects common secrets and safe secret-name patterns before transmission. |
+| **Mask Personal Data** | Enabled by default, including for workflows saved before this setting existed. Masks email addresses (`[email]`), phone numbers (`[phone]`), and payment card numbers (`[card]`) in all captured strings, including JSON inside tool results. Turn it off only if you need raw values and accept that personal data is stored in Mibo Testing. |
 | **Custom Sensitive Data Protection** | Disabled by default. Enables deep-search paths for domain-specific fields. |
 | **Fields to Protect** | Repeatable paths such as `email`, `customer.email`, or `customers.*.email`; every matching occurrence is protected. |
 
@@ -206,6 +207,7 @@ The node returns one structured `_miboTrace` summary by default without repeatin
     },
     "redaction": {
       "automaticEnabled": true,
+      "piiEnabled": true,
       "manualEnabled": false,
       "valuesRedacted": 1
     },

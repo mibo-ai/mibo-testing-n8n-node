@@ -47,6 +47,73 @@ const AI_KEY_MARKERS = [
   'mistral',
 ];
 
+export const PII_MARKERS = {
+  email: '[email]',
+  phone: '[phone]',
+  card: '[card]',
+} as const;
+
+// Lookarounds keep every pattern from matching inside a longer token such as an ID, a UUID or a
+// version string. Each local part and run is bounded, so a long input cannot cause backtracking.
+const EMAIL_PATTERN =
+  /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?){0,6}\.[A-Za-z]{2,24}(?![A-Za-z0-9-])/g;
+// A `+` country code followed by 8 to 15 digits, with optional spaces, dots, dashes or parentheses.
+const INTERNATIONAL_PHONE_PATTERN = /(?<![\w+])\+\d[\d\s().-]{6,22}\d(?!\w)/g;
+// `(555) 123-4567`, `555-123-4567`, `555.123.4567` and `555 123 4567`.
+const NATIONAL_PHONE_PATTERN = /(?<![\w.+-])(?:\(\d{3}\)\s?|\d{3}[\s.-])\d{3}[\s.-]\d{4}(?![\w-])/g;
+const CARD_PATTERN = /(?<![\w-])\d(?:[ -]?\d){12,18}(?![\w-])/g;
+
+function luhnValid(digits: string): boolean {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let digit = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+  }
+  return sum % 10 === 0;
+}
+
+// The issuer prefix and length rule out long numeric IDs and epoch timestamps that happen to
+// pass the Luhn check.
+function isPaymentCard(digits: string): boolean {
+  const length = digits.length;
+  const prefix2 = Number(digits.slice(0, 2));
+  const prefix3 = Number(digits.slice(0, 3));
+  const prefix4 = Number(digits.slice(0, 4));
+  const issuer =
+    (digits[0] === '4' && (length === 13 || length === 16 || length === 19)) ||
+    (length === 16 && ((prefix2 >= 51 && prefix2 <= 55) || (prefix4 >= 2221 && prefix4 <= 2720))) ||
+    (length === 15 && (prefix2 === 34 || prefix2 === 37)) ||
+    (length === 14 && (prefix2 === 36 || prefix2 === 38 || (prefix3 >= 300 && prefix3 <= 305))) ||
+    (length >= 16 &&
+      length <= 19 &&
+      (prefix4 === 6011 || prefix2 === 65 || (prefix3 >= 644 && prefix3 <= 649))) ||
+    (length >= 16 && length <= 19 && prefix2 === 35);
+  return issuer && luhnValid(digits);
+}
+
+export function maskPii(text: string): RedactionResult {
+  let matches = 0;
+  const mask = (marker: string) => {
+    matches++;
+    return marker;
+  };
+  let value = text;
+  if (value.includes('@')) value = value.replace(EMAIL_PATTERN, () => mask(PII_MARKERS.email));
+  value = value.replace(CARD_PATTERN, (candidate) =>
+    isPaymentCard(candidate.replace(/\D/g, '')) ? mask(PII_MARKERS.card) : candidate,
+  );
+  value = value.replace(INTERNATIONAL_PHONE_PATTERN, (candidate) => {
+    const digits = candidate.replace(/\D/g, '').length;
+    return digits >= 8 && digits <= 15 ? mask(PII_MARKERS.phone) : candidate;
+  });
+  value = value.replace(NATIONAL_PHONE_PATTERN, () => mask(PII_MARKERS.phone));
+  return { value, matches };
+}
+
 function normalizeKey(key: string): string {
   return key.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
@@ -68,11 +135,18 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function automaticRedaction(value: unknown): RedactionResult {
+interface AutomaticScope {
+  secrets: boolean;
+  pii: boolean;
+}
+
+function automaticRedaction(value: unknown, scope: AutomaticScope): RedactionResult {
+  if (typeof value === 'string') return scope.pii ? maskPii(value) : { value, matches: 0 };
+
   if (Array.isArray(value)) {
     let summary = 0;
     const redacted = value.map((entry) => {
-      const result = automaticRedaction(entry);
+      const result = automaticRedaction(entry, scope);
       summary += result.matches;
       return result.value;
     });
@@ -84,12 +158,12 @@ function automaticRedaction(value: unknown): RedactionResult {
   let matches = 0;
   const redacted: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value)) {
-    if (isAutomaticSensitiveKey(key)) {
+    if (scope.secrets && isAutomaticSensitiveKey(key)) {
       redacted[key] = REDACTED_VALUE;
       matches++;
       continue;
     }
-    const result = automaticRedaction(entry);
+    const result = automaticRedaction(entry, scope);
     redacted[key] = result.value;
     matches += result.matches;
   }
@@ -185,9 +259,10 @@ export function buildRedactionPolicy(
   automaticEnabled: boolean,
   manualEnabled: boolean,
   fields: IDataObject,
+  piiEnabled = true,
 ): RedactionPolicy {
   if (!manualEnabled) {
-    return { automaticEnabled, manualEnabled, selectors: [] };
+    return { automaticEnabled, piiEnabled, manualEnabled, selectors: [] };
   }
 
   const fieldPaths = fields.fieldPaths;
@@ -197,7 +272,11 @@ export function buildRedactionPolicy(
       entries.map((entry) => validateRedactionPath(String((entry as IDataObject).path || ''))),
     ),
   ];
-  return { automaticEnabled, manualEnabled, selectors };
+  return { automaticEnabled, piiEnabled, manualEnabled, selectors };
+}
+
+function automaticScope(policy: RedactionPolicy): AutomaticScope {
+  return { secrets: policy.automaticEnabled, pii: policy.piiEnabled };
 }
 
 function redactWithPolicy(value: unknown, policy: RedactionPolicy): RedactionResult {
@@ -205,8 +284,8 @@ function redactWithPolicy(value: unknown, policy: RedactionPolicy): RedactionRes
   let automaticMatches = 0;
   let manualMatches = 0;
 
-  if (policy.automaticEnabled) {
-    const result = automaticRedaction(redacted);
+  if (policy.automaticEnabled || policy.piiEnabled) {
+    const result = automaticRedaction(redacted, automaticScope(policy));
     redacted = result.value;
     automaticMatches = result.matches;
   }
@@ -286,13 +365,13 @@ export function redactCapture(
   const redact = (input: unknown): unknown => {
     const value = limitDepth(input);
     const result = redactWithPolicy(value, policy);
-    if (policy.automaticEnabled) {
-      const automatic = automaticRedaction(value);
-      automaticMatches += automatic.matches;
-    }
+    const automatic =
+      policy.automaticEnabled || policy.piiEnabled
+        ? automaticRedaction(value, automaticScope(policy))
+        : { value, matches: 0 };
+    automaticMatches += automatic.matches;
     if (policy.manualEnabled) {
-      const automaticValue = policy.automaticEnabled ? automaticRedaction(value).value : value;
-      manualMatches += manualRedaction(automaticValue, policy.selectors).matches;
+      manualMatches += manualRedaction(automatic.value, policy.selectors).matches;
     }
     return result.value;
   };
@@ -306,7 +385,7 @@ export function redactCapture(
     items: source.items.map(redactItem),
     ...(source.branches && { branches: source.branches.map((branch) => branch.map(redactItem)) }),
   }));
-  if (policy.automaticEnabled) automaticMatches += embedded.matches;
+  if (policy.automaticEnabled || policy.piiEnabled) automaticMatches += embedded.matches;
   else manualMatches += embedded.matches;
 
   const protectedMetadata = new Set(['workflowId', 'workflowName', 'timestamp']);
@@ -324,6 +403,7 @@ export function redactCapture(
     metadata: redactedMetadata,
     summary: {
       automaticEnabled: policy.automaticEnabled,
+      piiEnabled: policy.piiEnabled,
       manualEnabled: policy.manualEnabled,
       valuesRedacted: automaticMatches + manualMatches,
       automaticMatches,

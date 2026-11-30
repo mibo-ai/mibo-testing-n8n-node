@@ -23,7 +23,7 @@ That's it. No filters, no per-node config, no host-level setup.
 
 The node captures available workflow observations, applies Sensitive Data Protection to cloned parameters, outputs, tool arguments, and user metadata, then sends the canonical trace to the Mibo API, which is hosted Mibo Testing by default. This applies to self-hosted n8n as well. The credential has an optional **Mibo API URL**; keep the default unless Mibo support gives you another URL. Original workflow items are omitted from the node output by default; enabling **Include Input Data in Output** returns them unchanged.
 
-Automatic Sensitive Data Protection is enabled by default. Custom Sensitive Data Protection is optional and uses deep-search paths such as `email`, `customer.email`, or `customers.*.email`; every matching occurrence is protected before transmission. Encryption at rest does not replace capture-time protection.
+Automatic Sensitive Data Protection and Mask Personal Data are enabled by default. Mask Personal Data replaces email addresses, phone numbers, and payment card numbers with `[email]`, `[phone]`, and `[card]`; turn it off under the node's parameters only if you need raw values. Custom Sensitive Data Protection is optional and uses deep-search paths such as `email`, `customer.email`, or `customers.*.email`; every matching occurrence is protected before transmission. Encryption at rest does not replace capture-time protection.
 
 ## After the first trace
 

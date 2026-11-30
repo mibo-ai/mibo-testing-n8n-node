@@ -86,6 +86,7 @@ export interface ToolCall {
 
 export interface RedactionPolicy {
   automaticEnabled: boolean;
+  piiEnabled: boolean;
   manualEnabled: boolean;
   selectors: string[];
 }
@@ -97,6 +98,7 @@ export interface RedactionResult {
 
 export interface RedactionSummary {
   automaticEnabled: boolean;
+  piiEnabled: boolean;
   manualEnabled: boolean;
   valuesRedacted: number;
   automaticMatches: number;
