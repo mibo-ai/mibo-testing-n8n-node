@@ -319,6 +319,45 @@ describe('maskPii', () => {
   });
 });
 
+describe('generic phone keys', () => {
+  it.each([
+    ['a date', '2026-11-30'],
+    ['a name', 'Ana Lopez'],
+    ['a city', 'Buenos Aires'],
+    ['a range', '1000-2000'],
+    ['a number', 1732960000],
+    ['a short id', '12345678'],
+  ])('leaves %s under from and recipient_id unchanged', (_label, value) => {
+    const policy = buildRedactionPolicy(true, false, {});
+    const result = redactCapture(
+      [{ nodeName: 'N', type: 't', status: 'success', items: [{ from: value, recipient_id: value }] }],
+      { workflowId: 'w', workflowName: 'W', timestamp: '2026-01-01T00:00:00.000Z' },
+      policy,
+    );
+    expect(result.sources[0].items[0]).toEqual({ from: value, recipient_id: value });
+  });
+
+  it('masks an email under from through the email rule', () => {
+    const policy = buildRedactionPolicy(true, false, {});
+    const result = redactCapture(
+      [{ nodeName: 'N', type: 't', status: 'success', items: [{ from: 'ana@example.com' }] }],
+      { workflowId: 'w', workflowName: 'W', timestamp: '2026-01-01T00:00:00.000Z' },
+      policy,
+    );
+    expect(result.sources[0].items[0]).toEqual({ from: '[email]' });
+  });
+
+  it('masks the WhatsApp id shape, with or without a plus', () => {
+    const policy = buildRedactionPolicy(true, false, {});
+    const result = redactCapture(
+      [{ nodeName: 'N', type: 't', status: 'success', items: [{ from: '+5491155551234', recipient_id: '34612345678' }] }],
+      { workflowId: 'w', workflowName: 'W', timestamp: '2026-01-01T00:00:00.000Z' },
+      policy,
+    );
+    expect(result.sources[0].items[0]).toEqual({ from: '[phone]', recipient_id: '[phone]' });
+  });
+});
+
 describe('phone-shaped keys', () => {
   it('masks bare-digit WhatsApp ids and numeric phones by key', () => {
     const policy = buildRedactionPolicy(true, false, {});

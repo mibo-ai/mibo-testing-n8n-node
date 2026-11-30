@@ -193,13 +193,15 @@ export function maskPii(text: string): RedactionResult {
 // A bare-digit phone, such as a WhatsApp `wa_id`, cannot be told from an ID by its shape. Its key
 // is the signal.
 function maskPhoneKeyValue(key: string, value: unknown): RedactionResult | undefined {
-  // `from` is also a range start, such as an epoch timestamp, so only its string form is a phone.
-  if (
-    typeof value === 'number' &&
-    normalizeKey(key) !== 'from' &&
-    Number.isInteger(value) &&
-    value > 0
-  ) {
+  // `from` and `recipient_id` are generic names, so only the WhatsApp ID shape counts: 11 to 15
+  // unseparated digits. A date, a name, an email or a range under them is not a phone.
+  const normalized = normalizeKey(key);
+  if (normalized === 'from' || normalized === 'recipientid') {
+    return typeof value === 'string' && /^\+?\d{11,15}$/.test(value)
+      ? { value: PII_MARKERS.phone, matches: 1 }
+      : undefined;
+  }
+  if (typeof value === 'number' && Number.isInteger(value) && value > 0) {
     const length = String(value).length;
     return length >= 7 && length <= 15 ? { value: PII_MARKERS.phone, matches: 1 } : undefined;
   }
