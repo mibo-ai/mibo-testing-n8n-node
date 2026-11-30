@@ -31,7 +31,9 @@ n8n workflow → Mibo Testing node → Mibo API
 | Node display name, type, configured parameters, and captured output | Observed | Parameters and output are represented in each canonical span. |
 | Prompt, response, model, and token usage | Conditionally observed | Available when the executed n8n node exposes them in its parameters or output. |
 | Tool calls and arguments | Conditionally observed | AI Agent must have **Return Intermediate Steps** enabled. |
+| Tool results | Conditionally observed | Copied from each step's `observation` after redaction. A step without an observation sends no result. n8n marks no structured tool error in the steps, so the node sends no tool error status. |
 | AI model and memory sub-nodes | Conditionally observed | Emitted as output-less spans when their parent exposes the connection. |
+| Configured model | Conditionally observed | A language-model span carries the model set in its parameters only when every captured agent or chain in the trace has exactly one wired model with a literal value; otherwise the trace carries none. Expressions and masked values emit nothing. This is the configured model, not the model the provider served. |
 | Exact input consumed by every node | Unavailable | A community node cannot reliably reconstruct inputs across branches, merges, item linking, and sub-nodes. |
 | Per-node timing and workflow latency | Unavailable | Collector POST time is not workflow execution time. |
 | Retry or attempt count | Unavailable | Duplicate outputs and tool calls are not reliable retry evidence. |
@@ -91,13 +93,13 @@ If neither source is available, the node errors with a link to <https://docs.mib
 | Parameter | Description |
 |-----------|-------------|
 | **Agent ID** | Your agent UUID in Mibo Testing. Leave empty if the API key is already scoped to a single agent. |
-| **Request ID Override** | Optional override for the `x-request-id` used to correlate this trace. Leave empty to detect it from incoming webhook headers, falling back to the n8n execution ID. |
+| **Request ID Override** | Optional override for the `x-request-id` used to correlate this trace. Leave empty to detect it from incoming webhook headers, falling back to the n8n execution ID. Mibo stores one trace per request ID, so a constant value makes every later execution a no-op: use a value that is unique per execution. |
 | **Include Metadata** | Add environment, version, and custom fields to the trace metadata. |
 | **Automatic Sensitive Data Protection** | Enabled by default. Replaces common secret-bearing keys and safe name patterns such as `databasePassword`, `myApiKey`, `aiKey`, `openAiKey`, authorization headers, cookies, access tokens, refresh tokens, and private keys with `[REDACTED]` before transmission. Token-usage metrics such as `promptTokens` and `totalTokens` are preserved. |
 | **Custom Sensitive Data Protection** | Disabled by default. Enables custom field paths for customer or identity data. |
 | **Fields to Protect** | Repeatable dot-separated paths shown when Custom Sensitive Data Protection is enabled, such as `customer.email` or `customers.*.email`. Arrays are traversed transparently. |
 
-Sensitive data protection is applied locally to cloned node parameters, outputs, tool arguments, and user-provided metadata before the canonical trace is serialized or sent. Node names, workflow identifiers, correlation headers, and the returned `_miboTrace` summary are not protected or mutated. When input passthrough is enabled, original input items are returned unchanged and are not covered by output redaction. Automatic and custom rules are independent; enabling both applies their union. Invalid paths stop the transmission instead of falling back to an unprotected payload.
+Sensitive data protection is applied locally to cloned node parameters, outputs, tool arguments, tool results, and user-provided metadata before the canonical trace is serialized or sent. Node names, workflow identifiers, correlation headers, and the returned `_miboTrace` summary are not protected or mutated. When input passthrough is enabled, original input items are returned unchanged and are not covered by output redaction. Automatic and custom rules are independent; enabling both applies their union. Invalid paths stop the transmission instead of falling back to an unprotected payload.
 
 Custom paths use a deep search within each captured value; they are not a pick for one field. A path such as `customer.email` protects every occurrence of that sequence at any depth, including `metadata.customer.email`. To protect only a specific branch, include it in the path, such as `metadata.customer.email`. A single field name such as `email` matches every `email` field at any depth, while `customers.*.email` matches `email` inside every element of `customers`.
 
@@ -149,7 +151,13 @@ The node returns one structured summary by default, without repeating the input 
 
 `miboUrl` is present only when the credential uses the default Mibo API URL.
 
-The `traceId` comes from the Mibo API response header and is `unknown` if the header is missing.
+The `traceId` comes from the Mibo API response header. A response without it is reported as `sent: false`.
+
+### When Mibo is unavailable
+
+Tracing never breaks your workflow because Mibo is down. A Mibo `5xx`, a rate limit, a timeout, a network error, or a `200` whose body is not JSON (for example an HTML page from a proxy) returns `_miboTrace` with `sent: false` and the reason in `error`, under either **On Error** setting. The plan-limit rejections behave the same way.
+
+Setup mistakes still throw, so you see them: a rejected Mibo API key (`401` or `403`), an invalid Mibo API URL, an Agent ID that is not a UUID or that Mibo does not know, and an Agent ID expression that fails.
 
 Turn on **Include Input Data in Output** to append the same `_miboTrace` summary to every original input item.
 

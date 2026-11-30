@@ -1,5 +1,6 @@
 import type { IDataObject } from 'n8n-workflow';
 import type { RedactionPolicy, RedactionResult, RedactionSummary, SpanSource } from './types';
+import { limitDepth } from './utils';
 
 export const REDACTED_VALUE = '[REDACTED]';
 
@@ -217,6 +218,62 @@ function redactWithPolicy(value: unknown, policy: RedactionPolicy): RedactionRes
   return { value: redacted, matches: automaticMatches + manualMatches };
 }
 
+const MAX_EMBEDDED_JSON_DEPTH = 5;
+
+// n8n hands a tool's result to the agent as text, so `observation` is a JSON string or a
+// structure that holds JSON strings, such as `[{"response": "{...}"}]`. Field-name rules
+// cannot see inside them until they are decoded. Each string is decoded, redacted by the
+// policy and encoded again, so the shape of the value is unchanged.
+function redactEmbeddedValue(
+  value: unknown,
+  policy: RedactionPolicy,
+  counter: { matches: number },
+  depth: number,
+): unknown {
+  if (typeof value === 'string') {
+    const trimmed = value.trimStart();
+    if (depth >= MAX_EMBEDDED_JSON_DEPTH || (trimmed[0] !== '{' && trimmed[0] !== '['))
+      return value;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return value;
+    }
+    const result = redactWithPolicy(
+      // JSON.parse accepts nesting far deeper than the recursive walks below survive.
+      redactEmbeddedValue(limitDepth(parsed), policy, counter, depth + 1),
+      policy,
+    );
+    counter.matches += result.matches;
+    return JSON.stringify(limitDepth(result.value));
+  }
+  if (Array.isArray(value)) return value.map((v) => redactEmbeddedValue(v, policy, counter, depth));
+  if (isObject(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, redactEmbeddedValue(v, policy, counter, depth)]),
+    );
+  }
+  return value;
+}
+
+function redactObservations(
+  item: IDataObject,
+  policy: RedactionPolicy,
+  counter: { matches: number },
+) {
+  const steps = item.intermediateSteps;
+  if (!Array.isArray(steps)) return item;
+  return {
+    ...item,
+    intermediateSteps: steps.map((step) =>
+      isObject(step) && step.observation !== undefined
+        ? { ...step, observation: redactEmbeddedValue(step.observation, policy, counter, 0) }
+        : step,
+    ),
+  };
+}
+
 export function redactCapture(
   sources: SpanSource[],
   metadata: IDataObject,
@@ -225,7 +282,9 @@ export function redactCapture(
   let automaticMatches = 0;
   let manualMatches = 0;
 
-  const redact = (value: unknown): unknown => {
+  // Every walk below is recursive, so captured data is depth-capped before any of them runs.
+  const redact = (input: unknown): unknown => {
+    const value = limitDepth(input);
     const result = redactWithPolicy(value, policy);
     if (policy.automaticEnabled) {
       const automatic = automaticRedaction(value);
@@ -238,11 +297,17 @@ export function redactCapture(
     return result.value;
   };
 
+  const embedded = { matches: 0 };
+  const redactItem = (item: IDataObject): IDataObject =>
+    redact(redactObservations(limitDepth(item) as IDataObject, policy, embedded)) as IDataObject;
   const redactedSources = sources.map((source) => ({
     ...source,
     parameters: source.parameters ? (redact(source.parameters) as IDataObject) : undefined,
-    items: source.items.map((item) => redact(item) as IDataObject),
+    items: source.items.map(redactItem),
+    ...(source.branches && { branches: source.branches.map((branch) => branch.map(redactItem)) }),
   }));
+  if (policy.automaticEnabled) automaticMatches += embedded.matches;
+  else manualMatches += embedded.matches;
 
   const protectedMetadata = new Set(['workflowId', 'workflowName', 'timestamp']);
   const userMetadata: IDataObject = {};

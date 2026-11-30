@@ -3,13 +3,15 @@ import type { IExecuteFunctions, INode } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
 import { describe, expect, it } from 'vitest';
 
+import { buildParentMap } from '../nodes/MiboTesting/utils';
 import {
   buildCanonicalTracePayload,
   buildMetadata,
   extractToolCalls,
+  resolveModelIdentities,
   resolveHttpResponseStatus,
 } from '../nodes/MiboTesting/builders';
-import type { SpanSource } from '../nodes/MiboTesting/types';
+import type { SpanSource, WorkflowConnections } from '../nodes/MiboTesting/types';
 
 const mockNode = {
   getNode: () => ({ name: 'Test Node' }) as INode,
@@ -192,6 +194,21 @@ describe('buildCanonicalTracePayload', () => {
     expect(noArgs?.attributes['gen_ai.tool.call.arguments']).toBeUndefined();
   });
 
+  it('adds the tool result only when the step has an observation', () => {
+    const sources: SpanSource[] = [
+      { nodeName: 'AI Agent', type: '@n8n/n8n-nodes-langchain.agent', status: 'success', items: [{ output: 'ok' }] },
+    ];
+    const toolCalls = [
+      { name: 'search', result: '{"hits":2}', agentNodeName: 'AI Agent' },
+      { name: 'search', agentNodeName: 'AI Agent' },
+    ];
+    const spans = buildCanonicalTracePayload(sources, 'wf-1', {}, '', {}, toolCalls).spans.filter(
+      (s) => s.name === 'search',
+    );
+    expect(spans[0].attributes['gen_ai.tool.call.result']).toBe('{"hits":2}');
+    expect('gen_ai.tool.call.result' in spans[1].attributes).toBe(false);
+  });
+
   it('serializes BigInt parameters without throwing', () => {
     const withBigint: SpanSource[] = [
       {
@@ -256,6 +273,32 @@ describe('buildCanonicalTracePayload', () => {
     const payload = buildCanonicalTracePayload(sources, 'wf-1', {}, '', parentMap, [], 201);
     expect(payload.spans[0].attributes['http.response.status_code']).toBe(201);
     expect(payload.spans[1].attributes['http.response.status_code']).toBeUndefined();
+  });
+});
+
+describe('node names that are Object.prototype keys', () => {
+  it('gives every span its own id and parent when nodes are named __proto__ or constructor', () => {
+    const nodeNames = ['__proto__', 'constructor', 'toString'];
+    const sources: SpanSource[] = nodeNames.map((nodeName) => ({
+      nodeName,
+      type: 'n8n-nodes-base.set',
+      status: 'success',
+      items: [{ ok: true }],
+    }));
+    // JSON.parse creates a real own `__proto__` key, as n8n does for a node with that name.
+    const connections = JSON.parse(
+      '{"__proto__":{"main":[[{"node":"constructor","type":"main","index":0}]]},"constructor":{"main":[[{"node":"toString","type":"main","index":0}]]}}',
+    ) as WorkflowConnections;
+    const payload = buildCanonicalTracePayload(
+      sources,
+      'wf-1',
+      {},
+      'platform-1',
+      buildParentMap(connections),
+    );
+    expect(payload.spans.map((span) => typeof span.span_id)).toEqual(['string', 'string', 'string']);
+    expect(payload.spans[1].parent_span_id).toBe(payload.spans[0].span_id);
+    expect(payload.spans[2].parent_span_id).toBe(payload.spans[1].span_id);
   });
 });
 
@@ -339,7 +382,7 @@ describe('extractToolCalls', () => {
       items: [{ output: 'done', intermediateSteps: steps }] as SpanSource['items'],
     };
     expect(extractToolCalls([agentSource(steps), merge])).toEqual([
-      { name: 'search', arguments: { q: 'rsi' }, agentNodeName: 'AI Agent' },
+      { name: 'search', arguments: { q: 'rsi' }, result: 'x', agentNodeName: 'AI Agent' },
     ]);
   });
 
@@ -381,7 +424,7 @@ describe('extractToolCalls', () => {
       items: [{ intermediateSteps: steps }] as SpanSource['items'],
     };
     expect(extractToolCalls([sub])).toEqual([
-      { name: 'search', arguments: { q: 'a' }, agentNodeName: 'Execute Workflow' },
+      { name: 'search', arguments: { q: 'a' }, result: 'x', agentNodeName: 'Execute Workflow' },
     ]);
   });
 
@@ -389,7 +432,9 @@ describe('extractToolCalls', () => {
     const calls = extractToolCalls([
       agentSource([{ action: { tool: 'search', toolInput: { q: 'rsi' } }, observation: 'x' }]),
     ]);
-    expect(calls).toEqual([{ name: 'search', arguments: { q: 'rsi' }, agentNodeName: 'AI Agent' }]);
+    expect(calls).toEqual([
+      { name: 'search', arguments: { q: 'rsi' }, result: 'x', agentNodeName: 'AI Agent' },
+    ]);
   });
 
   it('falls back to messageLog tool_calls args when toolInput is empty (issue #23501)', () => {
@@ -413,7 +458,9 @@ describe('extractToolCalls', () => {
     const calls = extractToolCalls([
       agentSource([{ action: { tool: 'ping', toolInput: {} }, observation: 'pong' }]),
     ]);
-    expect(calls).toEqual([{ name: 'ping', arguments: undefined, agentNodeName: 'AI Agent' }]);
+    expect(calls).toEqual([
+      { name: 'ping', arguments: undefined, result: 'pong', agentNodeName: 'AI Agent' },
+    ]);
   });
 
   // Verbatim shape captured from a real n8n run (Date & Time tool, exec #5): toolInput
@@ -451,9 +498,32 @@ describe('extractToolCalls', () => {
       {
         name: 'Date_Time',
         arguments: { id: '68dee6d5-5183-42bc-a5c6-9280ffe5daf8' },
+        result: '[{"currentDate":"2026-06-15T16:48:38.986-03:00"}]',
         agentNodeName: 'AI Agent',
       },
     ]);
+  });
+
+  it('reads results as written for strings, serialized for objects, and none when absent', () => {
+    const calls = extractToolCalls([
+      agentSource([
+        { action: { tool: 'a', toolInput: {} }, observation: 'plain text' },
+        { action: { tool: 'b', toolInput: {} }, observation: { rows: [1] } },
+        { action: { tool: 'c', toolInput: {} } },
+        { action: { tool: 'd', toolInput: {} }, observation: '' },
+      ]),
+    ]);
+    expect(calls.map((c) => c.result)).toEqual(['plain text', '{"rows":[1]}', undefined, undefined]);
+  });
+
+  it('keeps the result of each repeated call', () => {
+    const calls = extractToolCalls([
+      agentSource([
+        { action: { tool: 'search', toolInput: { q: 'a' } }, observation: 'first' },
+        { action: { tool: 'search', toolInput: { q: 'a' } }, observation: 'second' },
+      ]),
+    ]);
+    expect(calls.map((c) => c.result)).toEqual(['first', 'second']);
   });
 
   it('matches the right tool_call by toolCallId when several are present', () => {
@@ -488,5 +558,177 @@ describe('extractToolCalls', () => {
       items: [{ ok: true }],
     };
     expect(extractToolCalls([skipped, plain])).toEqual([]);
+  });
+});
+
+describe('resolveModelIdentities', () => {
+  const agentType = '@n8n/n8n-nodes-langchain.agent';
+  const wire = (...models: string[]): WorkflowConnections =>
+    Object.fromEntries(
+      models.map((name) => [name, { ai_languageModel: [[{ node: 'Agent', type: 'ai_languageModel' }]] }]),
+    );
+  const agent = (items: SpanSource['items'] = [{ output: 'hi' }]): SpanSource => ({
+    nodeName: 'Agent',
+    type: agentType,
+    status: 'success',
+    items,
+  });
+  const model = (nodeName: string, parameters?: SpanSource['parameters']): SpanSource => ({
+    nodeName,
+    type: '@n8n/n8n-nodes-langchain.lmChatOpenAi',
+    status: 'success',
+    items: [],
+    parameters,
+  });
+
+  it.each([
+    ['model.value', { model: { __rl: true, mode: 'list', value: 'gpt-4o-mini' } }, 'gpt-4o-mini'],
+    ['model string', { model: 'claude-sonnet-4' }, 'claude-sonnet-4'],
+    ['modelName', { modelName: 'models/gemini-2.0-flash' }, 'models/gemini-2.0-flash'],
+  ])('reads a literal from %s', (_shape, parameters, expected) => {
+    const identities = resolveModelIdentities([agent(), model('LM', parameters)], wire('LM'));
+    expect(identities.get('LM')).toBe(expected);
+  });
+
+  it.each([
+    ['an expression', { model: '={{ $json.model }}' }],
+    ['a masked value', { model: '[REDACTED]' }],
+    ['an empty value', { model: { value: '' } }],
+    ['a masked model beside a literal modelName', { model: '[REDACTED]', modelName: 'leak' }],
+    ['an expression beside a literal modelName', { model: '={{ $json.m }}', modelName: 'other' }],
+  ])('emits nothing for %s', (_case, parameters) => {
+    expect(resolveModelIdentities([agent(), model('LM', parameters)], wire('LM')).size).toBe(0);
+  });
+
+  it('emits nothing when two models are wired to the consumer', () => {
+    const sources = [
+      agent(),
+      model('LM A', { model: 'gpt-4o' }),
+      model('LM B', { model: 'gpt-4o-mini' }),
+    ];
+    expect(resolveModelIdentities(sources, wire('LM A', 'LM B')).size).toBe(0);
+  });
+
+  it('emits nothing for the whole trace when one captured consumer cannot resolve', () => {
+    const connections: WorkflowConnections = {
+      'LM A': { ai_languageModel: [[{ node: 'Agent', type: 'ai_languageModel' }]] },
+      'LM B': { ai_languageModel: [[{ node: 'Agent B', type: 'ai_languageModel' }]] },
+    };
+    const agentB: SpanSource = { ...agent(), nodeName: 'Agent B' };
+    const sources = [
+      agent(),
+      agentB,
+      model('LM A', { model: 'gpt-4o' }),
+      model('LM B', { model: '={{ $json.m }}' }),
+    ];
+    expect(resolveModelIdentities(sources, connections).size).toBe(0);
+  });
+
+  it('emits nothing when a sub-node consumer runs on a second model', () => {
+    const connections: WorkflowConnections = {
+      'LM A': { ai_languageModel: [[{ node: 'Agent', type: 'ai_languageModel' }]] },
+      'LM B': { ai_languageModel: [[{ node: 'Fixing Parser', type: 'ai_languageModel' }]] },
+      'Fixing Parser': { ai_outputParser: [[{ node: 'Agent', type: 'ai_outputParser' }]] },
+    };
+    const sources = [
+      agent(),
+      model('Fixing Parser', {}),
+      model('LM A', { model: 'gpt-4o' }),
+      model('LM B', { model: 'gpt-4o-mini' }),
+    ];
+    expect(resolveModelIdentities(sources, connections).size).toBe(0);
+  });
+
+  it('emits nothing when an AI tool consumer, absent from the sources, holds a model', () => {
+    const connections: WorkflowConnections = {
+      'LM A': { ai_languageModel: [[{ node: 'Agent', type: 'ai_languageModel' }]] },
+      'LM B': { ai_languageModel: [[{ node: 'Agent Tool', type: 'ai_languageModel' }]] },
+    };
+    const sources = [agent(), model('LM A', { model: 'gpt-4o' }), model('LM B', { model: 'gpt-4o-mini' })];
+    expect(resolveModelIdentities(sources, connections).size).toBe(0);
+  });
+
+  it('still emits one model when a sub-node consumer runs on the same one', () => {
+    const connections: WorkflowConnections = {
+      LM: {
+        ai_languageModel: [
+          [
+            { node: 'Agent', type: 'ai_languageModel' },
+            { node: 'Fixing Parser', type: 'ai_languageModel' },
+          ],
+        ],
+      },
+    };
+    const sources = [agent(), model('Fixing Parser', {}), model('LM', { model: 'gpt-4o' })];
+    expect([...resolveModelIdentities(sources, connections)]).toEqual([['LM', 'gpt-4o']]);
+  });
+
+  it('emits nothing for a model selector wired to several models', () => {
+    const connections: WorkflowConnections = {
+      'LM A': { ai_languageModel: [[{ node: 'Selector', type: 'ai_languageModel' }]] },
+      'LM B': { ai_languageModel: [[{ node: 'Selector', type: 'ai_languageModel' }]] },
+      Selector: { ai_languageModel: [[{ node: 'Agent', type: 'ai_languageModel' }]] },
+    };
+    const sources = [
+      agent(),
+      model('Selector', {}),
+      model('LM A', { model: 'gpt-4o' }),
+      model('LM B', { model: 'gpt-4o-mini' }),
+    ];
+    expect(resolveModelIdentities(sources, connections).size).toBe(0);
+  });
+
+  it('resolves a model shared by two captured agents once', () => {
+    const connections: WorkflowConnections = {
+      LM: {
+        ai_languageModel: [
+          [
+            { node: 'Agent', type: 'ai_languageModel' },
+            { node: 'Agent B', type: 'ai_languageModel' },
+          ],
+        ],
+      },
+    };
+    const sources = [agent(), { ...agent(), nodeName: 'Agent B' }, model('LM', { model: 'gpt-4o' })];
+    expect([...resolveModelIdentities(sources, connections)]).toEqual([['LM', 'gpt-4o']]);
+  });
+
+  it('emits nothing when two consumers use different models, whatever their order', () => {
+    const connections: WorkflowConnections = {
+      'LM A': { ai_languageModel: [[{ node: 'Agent', type: 'ai_languageModel' }]] },
+      'LM B': { ai_languageModel: [[{ node: 'Agent B', type: 'ai_languageModel' }]] },
+    };
+    const sources = [
+      agent(),
+      { ...agent(), nodeName: 'Agent B' },
+      model('LM A', { model: 'gpt-4o' }),
+      model('LM B', { model: 'gpt-4o-mini' }),
+    ];
+    expect(resolveModelIdentities(sources, connections).size).toBe(0);
+    expect(resolveModelIdentities([...sources].reverse(), connections).size).toBe(0);
+  });
+
+  it('emits nothing for a model that did not run', () => {
+    const sources = [agent(), { ...model('LM', { model: 'gpt-4o' }), status: 'skipped' as const }];
+    expect(resolveModelIdentities(sources, wire('LM')).size).toBe(0);
+  });
+
+  it('emits nothing when the consumer captured no output', () => {
+    const sources = [agent([]), model('LM', { model: 'gpt-4o' })];
+    expect(resolveModelIdentities(sources, wire('LM')).size).toBe(0);
+  });
+
+  it('adds the chat operation and request model to the model span only', () => {
+    const sources = [agent(), model('LM', { model: 'gpt-4o' })];
+    const identities = resolveModelIdentities(sources, wire('LM'));
+    const spans = buildCanonicalTracePayload(sources, 'wf', {}, '', {}, [], undefined, identities)
+      .spans;
+    expect(spans.find((s) => s.name === 'LM')?.attributes).toMatchObject({
+      'gen_ai.operation.name': 'chat',
+      'gen_ai.request.model': 'gpt-4o',
+    });
+    expect(spans.find((s) => s.name === 'Agent')?.attributes).not.toHaveProperty(
+      'gen_ai.request.model',
+    );
   });
 });

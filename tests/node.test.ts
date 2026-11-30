@@ -15,7 +15,13 @@ vi.mock('../nodes/MiboTesting/mibo-client', async (importOriginal) => {
   };
 });
 
+vi.mock('../nodes/MiboTesting/redaction', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../nodes/MiboTesting/redaction')>();
+  return { ...actual, redactCapture: vi.fn(actual.redactCapture) };
+});
+
 import { sendTrace } from '../nodes/MiboTesting/mibo-client';
+import { redactCapture } from '../nodes/MiboTesting/redaction';
 const mockSendTrace = vi.mocked(sendTrace);
 
 interface MockOverrides {
@@ -29,6 +35,8 @@ interface MockOverrides {
   runsProxy?: Record<string, IDataObject[][]>;
   // Items per output index of a node's first run; IF false is [[], [item]].
   outputsProxy?: Record<string, IDataObject[][]>;
+  /** Sub-nodes n8n holds no run data for, as when their parent had pinned data. */
+  notExecuted?: string[];
   workflowResponse?: { nodes: unknown[]; connections?: Record<string, unknown> };
 }
 
@@ -105,11 +113,16 @@ function createMockExecuteFunctions(overrides: MockOverrides = {}) {
     getInputData: vi.fn(() => inputItems),
     getExecutionId: vi.fn(() => overrides.executionId ?? 'exec-1'),
     getNode: vi.fn(() => ({ name: 'Mibo Testing' }) as INode),
-    getNodeParameter: vi.fn((name: string) => nodeParams[name]),
+    getNodeParameter: vi.fn((name: string) => {
+      const value = nodeParams[name];
+      if (value instanceof Error) throw value;
+      return value;
+    }),
     getCredentials: vi.fn(async () => credentials),
     getWorkflow: vi.fn(() => ({ id: 'wf-123', name: 'Test Workflow' })),
     getWorkflowDataProxy: vi.fn(() => ({
       $node: {},
+      $: (name: string) => ({ isExecuted: !overrides.notExecuted?.includes(name) }),
       $items: (nodeName: string, _outputIndex?: number, runIndex?: number) => {
         const runs = overrides.runsProxy?.[nodeName];
         if (runs) {
@@ -402,7 +415,7 @@ describe('MiboTesting.execute', () => {
       expect(result[0][0].json._miboTrace).toMatchObject({ traceId });
     });
 
-    it('returns unknown when the response has no trace ID header', async () => {
+    it('reports sent false when the response has no trace ID header', async () => {
       const { mock, httpRequest } = createMockExecuteFunctions();
       const actual = await vi.importActual<typeof import('../nodes/MiboTesting/mibo-client')>(
         '../nodes/MiboTesting/mibo-client',
@@ -415,7 +428,7 @@ describe('MiboTesting.execute', () => {
       httpRequest.mockResolvedValueOnce({ headers: {}, body: {} });
 
       const result = await node.execute.call(mock);
-      expect(result[0][0].json._miboTrace).toMatchObject({ traceId: 'unknown' });
+      expect(result[0][0].json._miboTrace).toMatchObject({ sent: false });
     });
 
     describe('Mibo API URL credential', () => {
@@ -613,6 +626,235 @@ describe('MiboTesting.execute', () => {
       );
     });
 
+    it('redacts tool results automatically and by manual path', async () => {
+      const agentWithSteps = DEFAULT_WORKFLOW_NODES.map((n) =>
+        n.name === 'AI Agent'
+          ? { ...n, parameters: { options: { returnIntermediateSteps: true } } }
+          : n,
+      );
+      const { mock } = createMockExecuteFunctions({
+        params: {
+          automaticRedaction: true,
+          manualRedaction: true,
+          redactionFields: { fieldPaths: [{ path: 'email' }] },
+        },
+        workflowResponse: { nodes: agentWithSteps, connections: DEFAULT_CONNECTIONS },
+        itemsProxy: {
+          Webhook: [{ body: 'hi' }],
+          'HTTP Request': [{ ok: true }],
+          'AI Agent': [
+            {
+              output: 'done',
+              intermediateSteps: [
+                {
+                  action: { tool: 'lookup', toolInput: {} },
+                  observation: { email: 'private@example.com', apiKey: 'sk-secret', city: 'Lisbon' },
+                },
+              ],
+            },
+          ],
+        },
+      });
+      await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const toolSpan = payload.spans.find((span) => span.attributes['gen_ai.tool.name'] === 'lookup');
+      expect(toolSpan?.attributes['gen_ai.tool.call.result']).toBe(
+        '{"email":"[REDACTED]","apiKey":"[REDACTED]","city":"Lisbon"}',
+      );
+    });
+
+    it('redacts a tool result that n8n delivers as a JSON string, including nested JSON strings', async () => {
+      const agentWithSteps = DEFAULT_WORKFLOW_NODES.map((n) =>
+        n.name === 'AI Agent'
+          ? { ...n, parameters: { options: { returnIntermediateSteps: true } } }
+          : n,
+      );
+      const inner = JSON.stringify({ email: 'private@example.com', apiKey: 'sk-secret', city: 'Lisbon' });
+      const { mock } = createMockExecuteFunctions({
+        params: {
+          automaticRedaction: true,
+          manualRedaction: true,
+          redactionFields: { fieldPaths: [{ path: 'email' }] },
+        },
+        workflowResponse: { nodes: agentWithSteps, connections: DEFAULT_CONNECTIONS },
+        itemsProxy: {
+          Webhook: [{ body: 'hi' }],
+          'HTTP Request': [{ ok: true }],
+          'AI Agent': [
+            {
+              output: 'done',
+              intermediateSteps: [
+                {
+                  action: { tool: 'lookup', toolInput: {} },
+                  observation: JSON.stringify([{ response: inner }]),
+                },
+              ],
+            },
+          ],
+        },
+      });
+      await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const toolSpan = payload.spans.find((span) => span.attributes['gen_ai.tool.name'] === 'lookup');
+      const result = String(toolSpan?.attributes['gen_ai.tool.call.result']);
+      expect(result).not.toContain('private@example.com');
+      expect(result).not.toContain('sk-secret');
+      expect(result).toContain('Lisbon');
+    });
+
+    it('redacts JSON held in a string inside a structured tool result', async () => {
+      const agentWithSteps = DEFAULT_WORKFLOW_NODES.map((n) =>
+        n.name === 'AI Agent'
+          ? { ...n, parameters: { options: { returnIntermediateSteps: true } } }
+          : n,
+      );
+      const { mock } = createMockExecuteFunctions({
+        params: {
+          automaticRedaction: true,
+          manualRedaction: true,
+          redactionFields: { fieldPaths: [{ path: 'email' }] },
+        },
+        workflowResponse: { nodes: agentWithSteps, connections: DEFAULT_CONNECTIONS },
+        itemsProxy: {
+          Webhook: [{ body: 'hi' }],
+          'HTTP Request': [{ ok: true }],
+          'AI Agent': [
+            {
+              output: 'done',
+              intermediateSteps: [
+                {
+                  action: { tool: 'lookup', toolInput: {} },
+                  observation: [
+                    { response: JSON.stringify({ email: 'private@example.com', apiKey: 'sk-secret' }) },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      });
+      await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const toolSpan = payload.spans.find((span) => span.attributes['gen_ai.tool.name'] === 'lookup');
+      const result = String(toolSpan?.attributes['gen_ai.tool.call.result']);
+      expect(result).not.toContain('private@example.com');
+      expect(result).not.toContain('sk-secret');
+    });
+
+    it('drops tool results rather than the whole trace when they push the payload over the size limit', async () => {
+      const agentWithSteps = DEFAULT_WORKFLOW_NODES.map((n) =>
+        n.name === 'AI Agent'
+          ? { ...n, parameters: { options: { returnIntermediateSteps: true } } }
+          : n,
+      );
+      const { mock } = createMockExecuteFunctions({
+        workflowResponse: { nodes: agentWithSteps, connections: DEFAULT_CONNECTIONS },
+        itemsProxy: {
+          Webhook: [{ body: 'hi' }],
+          'HTTP Request': [{ ok: true }],
+          'AI Agent': [
+            {
+              output: 'done',
+              intermediateSteps: [
+                {
+                  action: { tool: 'lookup', toolInput: {} },
+                  observation: 'x'.repeat(6 * 1024 * 1024),
+                },
+              ],
+            },
+          ],
+        },
+      });
+      await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const toolSpan = payload.spans.find((span) => span.attributes['gen_ai.tool.name'] === 'lookup');
+      expect(toolSpan).toBeDefined();
+      expect(toolSpan?.attributes['gen_ai.tool.call.result']).toBeUndefined();
+    });
+
+    it('never emits a manually redacted model as the request model', async () => {
+      const nodes = DEFAULT_WORKFLOW_NODES.map((n) =>
+        n.name === 'Google Gemini Chat Model' ? { ...n, parameters: { model: 'gemini-secret-model' } } : n,
+      );
+      const { mock } = createMockExecuteFunctions({
+        params: {
+          automaticRedaction: false,
+          manualRedaction: true,
+          redactionFields: { fieldPaths: [{ path: 'model' }] },
+        },
+        workflowResponse: { nodes, connections: DEFAULT_CONNECTIONS },
+      });
+      await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const modelSpan = payload.spans.find((span) => span.name === 'Google Gemini Chat Model');
+      expect(modelSpan).toBeDefined();
+      expect(modelSpan?.attributes).not.toHaveProperty('gen_ai.request.model');
+      expect(modelSpan?.attributes).not.toHaveProperty('gen_ai.operation.name');
+    });
+
+    it('emits no model for a sub-node that did not run', async () => {
+      const nodes = DEFAULT_WORKFLOW_NODES.map((n) =>
+        n.name === 'Google Gemini Chat Model' ? { ...n, parameters: { model: 'gemini-pinned' } } : n,
+      );
+      const { mock } = createMockExecuteFunctions({
+        notExecuted: ['Google Gemini Chat Model'],
+        workflowResponse: { nodes, connections: DEFAULT_CONNECTIONS },
+      });
+      await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const modelSpan = payload.spans.find((span) => span.name === 'Google Gemini Chat Model');
+      expect(modelSpan?.attributes['n8n.node.status']).toBe('skipped');
+      expect(modelSpan?.attributes).not.toHaveProperty('gen_ai.request.model');
+    });
+
+    it('captures the output branch a Text Classifier sent the item to', async () => {
+      const nodes = [
+        ...DEFAULT_WORKFLOW_NODES,
+        { name: 'Classifier', type: '@n8n/n8n-nodes-langchain.textClassifier', parameters: {} },
+      ];
+      const { mock } = createMockExecuteFunctions({
+        workflowResponse: { nodes, connections: DEFAULT_CONNECTIONS },
+        outputsProxy: { Classifier: [[], [{ chatInput: 'book a room' }]] },
+      });
+      await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const span = payload.spans.find((s) => s.name === 'Classifier');
+      expect(JSON.parse(span?.attributes['n8n.node.output'] as string)).toEqual([
+        [],
+        [{ chatInput: 'book a room' }],
+      ]);
+    });
+
+    it('throws a config error when the Agent ID expression fails instead of using the default agent', async () => {
+      const { mock } = createMockExecuteFunctions({
+        params: { platformId: new Error('Referenced node is unexecuted') },
+      });
+      await expect(node.execute.call(mock)).rejects.toThrow(NodeOperationError);
+      expect(mockSendTrace).not.toHaveBeenCalled();
+    });
+
+    it('keeps a trace nested deeper than the server accepts under the depth limit', async () => {
+      let deep: IDataObject = { leaf: true };
+      for (let i = 0; i < 150; i++) deep = { next: deep };
+      const { mock } = createMockExecuteFunctions({
+        itemsProxy: { Webhook: [{ body: 'hi' }], 'HTTP Request': [deep], 'AI Agent': [{ output: 'x' }] },
+      });
+      await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const span = payload.spans.find((s) => s.name === 'HTTP Request');
+      let depth = 0;
+      for (let v: unknown = JSON.parse(span?.attributes['n8n.node.output'] as string); typeof v === 'object' && v !== null; v = (v as IDataObject).next) depth++;
+      expect(depth).toBeLessThan(100);
+    });
+
     it('refuses invalid manual paths before sending a trace', async () => {
       const { mock } = createMockExecuteFunctions({
         params: {
@@ -790,13 +1032,50 @@ describe('MiboTesting.execute', () => {
   });
 
   describe('error handling', () => {
-    it('throws NodeApiError with actionable description when continueOnFail is false', async () => {
-      mockSendTrace.mockRejectedValue({ message: 'connect ECONNREFUSED', code: 'ECONNREFUSED' });
+    it('throws NodeApiError with actionable description on a rejected key when continueOnFail is false', async () => {
+      mockSendTrace.mockRejectedValue({ message: 'Forbidden', response: { status: 403 } });
       const { mock } = createMockExecuteFunctions();
       await expect(node.execute.call(mock)).rejects.toThrow(NodeApiError);
       await expect(node.execute.call(mock)).rejects.toMatchObject({
         description: expect.stringContaining('Mibo Testing API Key'),
       });
+    });
+
+    it.each(['CUSTOM_API_PLATFORM_NOT_FOUND', 'PLATFORM_NOT_FOUND'])(
+      'throws when the Agent ID is unknown to Mibo (%s)',
+      async (code) => {
+        mockSendTrace.mockRejectedValue({
+          message: 'Bad request',
+          response: { status: 400, data: { error: { code, message: 'x' } } },
+        });
+        const { mock } = createMockExecuteFunctions();
+        await expect(node.execute.call(mock)).rejects.toThrow(NodeApiError);
+      },
+    );
+
+    it.each([
+      ['a 5xx', { message: 'Bad gateway', response: { status: 502 } }],
+      ['a rate limit', { message: 'Too many', response: { status: 429 } }],
+      ['a timeout', { message: 'timeout of 30000ms exceeded', code: 'ECONNABORTED' }],
+      ['a network error', { message: 'connect ECONNREFUSED', code: 'ECONNREFUSED' }],
+      ['a body that is not JSON', new Error('Mibo returned a response that is not JSON')],
+    ])('returns sent=false without throwing for %s under Stop', async (_case, failure) => {
+      mockSendTrace.mockRejectedValue(failure);
+      const { mock } = createMockExecuteFunctions();
+      const result = await node.execute.call(mock);
+      expect(result[0][0].json._miboTrace).toMatchObject({ sent: false });
+    });
+
+    it('fails closed with sent=false when redaction throws, and sends nothing', async () => {
+      vi.mocked(redactCapture).mockImplementationOnce(() => {
+        throw new RangeError('Maximum call stack size exceeded');
+      });
+      const { mock } = createMockExecuteFunctions();
+      const result = await node.execute.call(mock);
+      const trace = result[0][0].json._miboTrace as IDataObject;
+      expect(trace.sent).toBe(false);
+      expect(trace.error).not.toContain('Maximum call stack');
+      expect(mockSendTrace).not.toHaveBeenCalled();
     });
 
     it('preserves the HTTP status code on the thrown NodeApiError', async () => {
@@ -815,6 +1094,33 @@ describe('MiboTesting.execute', () => {
       const trace = result[0][0].json._miboTrace as IDataObject;
       expect(trace.sent).toBe(false);
       expect(trace.error).toContain('Connection refused');
+    });
+
+    describe.each([
+      ['AGENT_LIMIT_REACHED', ['archive an agent', 'Agent ID', 'On Error to Continue', 'pending']],
+      ['TRACE_LIMIT_REACHED', ['monthly trace quota']],
+      ['UNVERIFIED_TRACE_LIMIT_REACHED', ['Verify your email']],
+    ])('plan limit %s', (code, phrases) => {
+      it.each([false, true])('returns sent=false without throwing (continueOnFail=%s)', async (continueOnFail) => {
+        mockSendTrace.mockRejectedValue({
+          message: 'Request failed with status code 403',
+          response: { status: 403, data: { error: { code, message: 'server text' } } },
+        });
+        const { mock } = createMockExecuteFunctions({ continueOnFail });
+        const result = await node.execute.call(mock);
+        const trace = result[0][0].json._miboTrace as IDataObject;
+        expect(trace.sent).toBe(false);
+        for (const phrase of phrases) expect(trace.error).toContain(phrase);
+      });
+    });
+
+    it('still throws on an authentication failure when continueOnFail is false', async () => {
+      mockSendTrace.mockRejectedValue({
+        message: 'Unauthorized',
+        response: { status: 401, data: { error: { code: 'UNAUTHORIZED', message: 'bad key' } } },
+      });
+      const { mock } = createMockExecuteFunctions();
+      await expect(node.execute.call(mock)).rejects.toThrow(NodeApiError);
     });
 
     it('returns only the failed trace summary by default', async () => {

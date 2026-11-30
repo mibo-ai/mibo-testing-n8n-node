@@ -172,3 +172,31 @@ describe('redactCapture', () => {
     expect(result.summary.valuesRedacted).toBe(0);
   });
 });
+
+describe('redactCapture on deeply nested data', () => {
+  const nest = (levels: number): string => '['.repeat(levels) + ']'.repeat(levels);
+  const run = (observation: unknown, item: IDataObject = {}) =>
+    redactCapture(
+      [
+        {
+          nodeName: 'Agent',
+          type: 'agent',
+          status: 'success',
+          items: [{ ...item, intermediateSteps: [{ observation }] }],
+        },
+      ],
+      {},
+      buildRedactionPolicy(true, true, { selectors: 'a.b' }),
+    );
+
+  it.each([3000, 10000])('does not throw on a JSON string nested %i levels', (levels) => {
+    const { sources } = run(nest(levels));
+    expect(JSON.stringify(sources)).toContain('nested too deeply');
+  });
+
+  it.each([3000, 10000])('does not throw on a structure nested %i levels', (levels) => {
+    let deep: unknown = 'x';
+    for (let i = 0; i < levels; i++) deep = { a: deep };
+    expect(() => run(deep, { payload: deep as IDataObject })).not.toThrow();
+  });
+});

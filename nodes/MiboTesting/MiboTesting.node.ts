@@ -9,24 +9,30 @@ import type {
 import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 import {
   buildCanonicalTracePayload,
+  resolveModelIdentities,
   buildMetadata,
   extractToolCalls,
   resolveHttpResponseStatus,
 } from './builders';
 import {
   AUTO_EXCLUDED_NODE_TYPES,
+  BRANCH_OUTPUT_NODE_TYPES,
   DEFAULT_SERVER_URL,
   DEFAULT_TIMEOUT_SECONDS,
   DOCS_URL,
   INTERMEDIATE_STEPS_NODE_TYPES,
+  MAX_PAYLOAD_SIZE_MB,
   MIBO_APP_URL,
 } from './constants';
 import {
   calculatePayloadSize,
   formatBytes,
   getPayloadSizeWarning,
+  isPlanLimitError,
+  isSetupError,
   parseErrorResponse,
   sendTrace,
+  traceIdHeader,
 } from './mibo-client';
 import { buildRedactionPolicy, redactCapture } from './redaction';
 import type { NodeOptions, SpanSource } from './types';
@@ -40,6 +46,8 @@ import {
   resolveMiboApiUrl,
   resolveWorkflow,
 } from './utils';
+
+const MAX_BRANCHES = 64;
 
 type ItemsProxy = ReturnType<IExecuteFunctions['getWorkflowDataProxy']>;
 
@@ -59,6 +67,30 @@ function readAllRuns(proxy: ItemsProxy, nodeName: string): INodeExecutionData[] 
 // IF, Switch and Filter put items on one output index (IF true is 0, false is 1) and leave
 // the others as empty arrays. A node that ran therefore has run data on output 0 even when it
 // holds no items. n8n throws only when the node has no run data.
+// Text Classifier and Sentiment Analysis answer with the output index an item left on, so the
+// items are read per output. n8n throws once the index passes the last output.
+function readBranches(proxy: ItemsProxy, nodeName: string): INodeExecutionData[][] {
+  const branches: INodeExecutionData[][] = [];
+  for (let outputIndex = 0; outputIndex < MAX_BRANCHES; outputIndex++) {
+    try {
+      // The last run, like every other node: a classifier inside a loop reports its final iteration.
+      branches.push(proxy.$items(nodeName, outputIndex) ?? []);
+    } catch {
+      break;
+    }
+  }
+  return branches;
+}
+
+// A sub-node has run data only when it ran for its parent. A pinned parent never calls it.
+function subNodeRan(proxy: ItemsProxy, nodeName: string): boolean {
+  try {
+    return proxy.$(nodeName).isExecuted !== false;
+  } catch {
+    return true;
+  }
+}
+
 function nodeHasRunData(proxy: ItemsProxy, nodeName: string): boolean {
   try {
     proxy.$items(nodeName, 0, 0);
@@ -131,7 +163,7 @@ export class MiboTesting implements INodeType {
         type: 'string',
         default: '',
         description:
-          'Optionally override the x-request-ID used to correlate this trace. By default the node finds x-request-ID in incoming webhook headers, then falls back to the n8n execution ID.',
+          'Optionally override the x-request-ID used to correlate this trace. By default the node finds x-request-ID in incoming webhook headers, then falls back to the n8n execution ID. Mibo keeps one trace per request ID, so use a value that is unique per execution.',
         placeholder: 'e.g. custom-request-ID',
       },
       {
@@ -280,31 +312,57 @@ export class MiboTesting implements INodeType {
       return await runExecute.call(this);
     } catch (error: unknown) {
       // Tracing is observability: when the user chose Continue, no Mibo failure may stop the workflow.
-      const items = this.getInputData();
-      const traceInfo: IDataObject = {
-        sent: false,
-        error: error instanceof Error ? error.message : parseErrorResponse(error),
-        timestamp: new Date().toISOString(),
-      };
-      const options = this.getNodeParameter('options', 0, {}) as NodeOptions;
-      if (options.includeInputData) {
-        return [
-          items.map((item, i) => ({
-            json: { ...item.json, _miboTrace: traceInfo },
-            pairedItem: { item: i },
-          })),
-        ];
-      }
-      return [
-        [
-          {
-            json: { _miboTrace: traceInfo },
-            pairedItem: items.map((_, item) => ({ item })),
-          },
-        ],
-      ];
+      return notSentOutput.call(
+        this,
+        error instanceof Error ? error.message : parseErrorResponse(error),
+      );
     }
   }
+}
+
+function notSentOutput(this: IExecuteFunctions, message: string): INodeExecutionData[][] {
+  const items = this.getInputData();
+  const traceInfo: IDataObject = {
+    sent: false,
+    error: message,
+    timestamp: new Date().toISOString(),
+  };
+  const options = this.getNodeParameter('options', 0, {}) as NodeOptions;
+  if (options.includeInputData) {
+    return [
+      items.map((item, i) => ({
+        json: { ...item.json, _miboTrace: traceInfo },
+        pairedItem: { item: i },
+      })),
+    ];
+  }
+  return [
+    [
+      {
+        json: { _miboTrace: traceInfo },
+        pairedItem: items.map((_, item) => ({ item })),
+      },
+    ],
+  ];
+}
+
+// A failing expression must not silently route the trace to the key's default agent.
+function resolvePlatformId(this: IExecuteFunctions): string {
+  let value: unknown;
+  try {
+    value = this.getNodeParameter('platformId', 0);
+  } catch (error) {
+    throw new NodeOperationError(this.getNode(), 'Agent ID could not be resolved', {
+      description: `The Agent ID expression failed: ${error instanceof Error ? error.message : 'unknown error'}. Fix the expression or enter the Agent ID directly.`,
+    });
+  }
+  if (typeof value !== 'string') {
+    throw new NodeOperationError(this.getNode(), 'Agent ID could not be resolved', {
+      description:
+        'The Agent ID must resolve to text. Fix the expression or enter the Agent ID directly.',
+    });
+  }
+  return value;
 }
 
 async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
@@ -331,7 +389,7 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
     items,
   );
 
-  const platformId = this.getNodeParameter('platformId', 0, '') as string;
+  const platformId = resolvePlatformId.call(this);
   const includeMetadata = this.getNodeParameter('includeMetadata', 0, false) as boolean;
   const automaticRedaction = this.getNodeParameter('automaticRedaction', 0, true) as boolean;
   const manualRedaction = this.getNodeParameter('manualRedaction', 0, false) as boolean;
@@ -405,9 +463,14 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
     // Sub-nodes never expose output via $items — skip the lookup, emit them below.
     if (!isSubNode) {
       try {
-        const nodeItems = INTERMEDIATE_STEPS_NODE_TYPES.includes(type)
-          ? readAllRuns(proxy, nodeName)
-          : proxy.$items(nodeName);
+        const branchItems = BRANCH_OUTPUT_NODE_TYPES.includes(type)
+          ? readBranches(proxy, nodeName)
+          : [];
+        const nodeItems = branchItems.length
+          ? branchItems.flat()
+          : INTERMEDIATE_STEPS_NODE_TYPES.includes(type)
+            ? readAllRuns(proxy, nodeName)
+            : proxy.$items(nodeName);
         if (nodeItems && nodeItems.length > 0) {
           const itemsJson: IDataObject[] = [];
           for (const ni of nodeItems) {
@@ -422,6 +485,9 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
             type,
             status: 'success',
             items: itemsJson,
+            ...(branchItems.length > 0 && {
+              branches: branchItems.map((branch) => branch.map((ni) => ni.json as IDataObject)),
+            }),
             parameters,
           });
           captured = true;
@@ -437,8 +503,15 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
 
     if (!captured) {
       if (isSubNode) {
-        // Ran inside its parent: success, no output, not an alarm.
-        sources.push({ nodeName, type, status: 'success', items: [], parameters });
+        // Ran inside its parent: success, no output, not an alarm. When the parent never ran
+        // (pinned data), the sub-node did not either.
+        sources.push({
+          nodeName,
+          type,
+          status: subNodeRan(proxy, nodeName) ? 'success' : 'skipped',
+          items: [],
+          parameters,
+        });
       } else {
         nodesNotExecuted.push(nodeName);
         sources.push({ nodeName, type, status: 'skipped', items: [], parameters });
@@ -460,25 +533,51 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
       ? 'x-request-id'
       : 'executionId';
 
-  const {
-    sources: redactedSources,
-    metadata: redactedMetadata,
-    summary,
-  } = redactCapture(sources, metadata, redactionPolicy);
+  // Capture, redaction and payload building run on third-party data. An unexpected failure there
+  // must not break the workflow, and nothing is sent: an unredacted payload never leaves the node.
+  let prepared;
+  try {
+    prepared = (() => {
+      const {
+        sources: redactedSources,
+        metadata: redactedMetadata,
+        summary,
+      } = redactCapture(sources, metadata, redactionPolicy);
 
-  const parentMap = buildParentMap(connections);
-  const toolCalls = extractToolCalls(redactedSources);
-  const httpResponseStatus = resolveHttpResponseStatus(workflowNodes, parentMap, selfNodeName);
+      const parentMap = buildParentMap(connections);
+      const toolCalls = extractToolCalls(redactedSources);
+      const httpResponseStatus = resolveHttpResponseStatus(workflowNodes, parentMap, selfNodeName);
 
-  const tracePayload = buildCanonicalTracePayload(
-    redactedSources,
-    workflowId,
-    redactedMetadata,
-    platformId,
-    parentMap,
-    toolCalls,
-    httpResponseStatus,
-  );
+      const buildPayload = (calls: typeof toolCalls) =>
+        buildCanonicalTracePayload(
+          redactedSources,
+          workflowId,
+          redactedMetadata,
+          platformId,
+          parentMap,
+          calls,
+          httpResponseStatus,
+          resolveModelIdentities(redactedSources, connections),
+        );
+      let tracePayload = buildPayload(toolCalls);
+      // A tool result repeats text the agent output already carries, so a large result can push an
+      // otherwise acceptable trace over the size limit. The results are dropped before the trace is.
+      if (calculatePayloadSize(tracePayload) > MAX_PAYLOAD_SIZE_MB * 1024 * 1024) {
+        tracePayload = buildPayload(
+          toolCalls.map(({ name, arguments: args, agentNodeName }) => ({
+            name,
+            arguments: args,
+            agentNodeName,
+          })),
+        );
+      }
+
+      return { redactedSources, summary, toolCalls, tracePayload };
+    })();
+  } catch {
+    return notSentOutput.call(this, 'The trace could not be prepared, so nothing was sent.');
+  }
+  const { redactedSources, summary, toolCalls, tracePayload } = prepared;
 
   // Agents that have tools wired but won't expose them (returnIntermediateSteps off).
   // Distinct from an agent that simply didn't call a tool this run.
@@ -529,10 +628,7 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
 
     const traceInfo: IDataObject = {
       sent: true,
-      traceId:
-        Object.entries(response?.headers || {}).find(
-          ([name]) => name.toLowerCase() === 'x-mibo-trace-id',
-        )?.[1] || 'unknown',
+      traceId: traceIdHeader(response),
       platformId: platformId || 'resolved-from-api-key',
       requestId: requestId || null,
       requestIdSource,
@@ -573,6 +669,10 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
     }
   } catch (error: unknown) {
     const errorMessage = parseErrorResponse(error);
+    // A plan limit is a billing state and an outage of Mibo is not the user's fault: neither may break the
+    // workflow under any On Error setting. Only a setup mistake (rejected key, bad Agent ID) throws.
+    if (isPlanLimitError(error) || !isSetupError(error))
+      return notSentOutput.call(this, errorMessage);
     const isPayloadTooLarge = errorMessage.toLowerCase().includes('too large');
     throw new NodeApiError(this.getNode(), error as JsonObject, {
       message: `Failed to send trace to Mibo Testing: ${errorMessage}`,

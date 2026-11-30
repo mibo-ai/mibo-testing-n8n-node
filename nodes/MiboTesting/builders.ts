@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import type { IDataObject, IExecuteFunctions } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
 import { INTERMEDIATE_STEPS_NODE_TYPES } from './constants';
+import { REDACTED_VALUE } from './redaction';
 import type {
   CanonicalSpan,
   CanonicalTracePayload,
   MetadataFields,
   SpanSource,
   ToolCall,
+  WorkflowConnections,
   WorkflowNode,
 } from './types';
 import { safeStringify } from './utils';
@@ -79,6 +81,7 @@ function buildSpan(
   source: SpanSource,
   spanIdByNode: Record<string, string>,
   parentMap: Record<string, string | null>,
+  modelIdentities: ReadonlyMap<string, string>,
 ): CanonicalSpan {
   const spanId = spanIdByNode[source.nodeName];
   const parentSpanId = resolveCapturedAncestor(source.nodeName, spanIdByNode, parentMap);
@@ -93,8 +96,15 @@ function buildSpan(
   }
 
   if (source.status === 'success' && source.items.length > 0) {
-    const output = source.items.length === 1 ? source.items[0] : source.items;
+    // A branch node's output is one array per output, so the empty ones keep the chosen index.
+    const output = source.branches ?? (source.items.length === 1 ? source.items[0] : source.items);
     attributes['n8n.node.output'] = safeStringify(output);
+  }
+
+  const model = modelIdentities.get(source.nodeName);
+  if (model !== undefined) {
+    attributes['gen_ai.operation.name'] = 'chat';
+    attributes['gen_ai.request.model'] = model;
   }
 
   return {
@@ -103,6 +113,70 @@ function buildSpan(
     name: source.nodeName,
     attributes,
   };
+}
+
+function literalString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  // n8n marks an expression with a leading `=`.
+  if (trimmed === '' || trimmed === REDACTED_VALUE || trimmed.startsWith('=')) return undefined;
+  return trimmed;
+}
+
+function configuredModel(parameters: IDataObject | undefined): string | undefined {
+  if (!parameters) return undefined;
+  // The first present field decides. A present but unusable value must not fall through to another field.
+  const field = parameters.model ?? parameters.modelName;
+  if (field && typeof field === 'object' && !Array.isArray(field)) {
+    return literalString((field as IDataObject).value);
+  }
+  return literalString(field);
+}
+
+/**
+ * The configured model of each language-model sub-node, keyed by node name. Wiring cannot
+ * show which of several models ran, so every consumer that ran, sub-nodes and tools included, must resolve to exactly one
+ * literal model. Otherwise the trace gets none, because a partial answer would let Mibo treat
+ * model capture as complete.
+ */
+export function resolveModelIdentities(
+  sources: SpanSource[],
+  connections: WorkflowConnections,
+): Map<string, string> {
+  const modelsByConsumer = new Map<string, string[]>();
+  for (const [modelName, outputs] of Object.entries(connections)) {
+    for (const branch of outputs.ai_languageModel ?? []) {
+      for (const edge of branch) {
+        if (!edge?.node) continue;
+        modelsByConsumer.set(edge.node, [...(modelsByConsumer.get(edge.node) ?? []), modelName]);
+      }
+    }
+  }
+
+  const sourceByName = new Map(sources.map((source) => [source.nodeName, source]));
+  const identities = new Map<string, string>();
+  for (const [consumerName, modelNames] of modelsByConsumer) {
+    const consumer = sourceByName.get(consumerName);
+    // A consumer outside the sources is an AI tool: it may have run, so its models cannot be ruled out.
+    if (consumer === undefined) return new Map();
+    if (consumer.status !== 'success') continue;
+    // A sub-node never has output, so it counts when it ran. A main-graph consumer counts when it captured output.
+    const isSubNode = Object.keys(connections[consumerName] ?? {}).some((type) =>
+      type.startsWith('ai_'),
+    );
+    if (consumer.items.length === 0 && !isSubNode) continue;
+    const modelSource = sourceByName.get(modelNames[0]);
+    // A model that did not run (its agent had pinned data) has no identity to report.
+    const model =
+      modelNames.length === 1 && modelSource?.status === 'success'
+        ? configuredModel(modelSource.parameters)
+        : undefined;
+    if (model === undefined) return new Map();
+    identities.set(modelNames[0], model);
+  }
+  // Mibo records one model per trace, so consumers on different models would make it depend on span order.
+  if (new Set(identities.values()).size > 1) return new Map();
+  return identities;
 }
 
 export function resolveHttpResponseStatus(
@@ -176,6 +250,12 @@ function resolveToolArguments(action: IDataObject): unknown {
   return undefined;
 }
 
+/** A step without an observation has no result. A string is kept as written. */
+function resolveToolResult(observation: unknown): string | undefined {
+  if (observation === undefined || observation === null || observation === '') return undefined;
+  return typeof observation === 'string' ? observation : safeStringify(observation);
+}
+
 /**
  * Recover the tools each agent actually invoked from its `intermediateSteps` output.
  * Only captured (success) sources carry output; nodes without `intermediateSteps`
@@ -210,6 +290,7 @@ export function extractToolCalls(sources: SpanSource[]): ToolCall[] {
         calls.push({
           name: tool,
           arguments: action ? resolveToolArguments(action) : undefined,
+          result: resolveToolResult((step as IDataObject).observation),
           agentNodeName: source.nodeName,
         });
       }
@@ -226,13 +307,14 @@ export function buildCanonicalTracePayload(
   parentMap: Record<string, string | null>,
   toolCalls: ToolCall[] = [],
   httpResponseStatus?: number,
+  modelIdentities: ReadonlyMap<string, string> = new Map(),
 ): CanonicalTracePayload {
-  const spanIdByNode: Record<string, string> = {};
+  const spanIdByNode: Record<string, string> = Object.create(null);
   for (const s of sources) {
     spanIdByNode[s.nodeName] = randomUUID();
   }
 
-  const spans = sources.map((s) => buildSpan(s, spanIdByNode, parentMap));
+  const spans = sources.map((s) => buildSpan(s, spanIdByNode, parentMap, modelIdentities));
 
   if (httpResponseStatus !== undefined) {
     const rootSpan = spans.find((span) => span.parent_span_id === null);
@@ -246,6 +328,7 @@ export function buildCanonicalTracePayload(
     if (call.arguments !== undefined) {
       attributes['gen_ai.tool.call.arguments'] = safeStringify(call.arguments);
     }
+    if (call.result !== undefined) attributes['gen_ai.tool.call.result'] = call.result;
     spans.push({
       span_id: randomUUID(),
       parent_span_id: spanIdByNode[call.agentNodeName] ?? null,

@@ -84,6 +84,14 @@ describe('findRequestIdInData', () => {
     expect(findRequestIdInData(data)).toBe('deep-id');
   });
 
+  it('does not overflow the stack on very deeply nested data', () => {
+    let deep: Record<string, unknown> = { headers: { 'x-request-id': 'too-deep' } };
+    for (let i = 0; i < 10_000; i++) deep = { child: deep };
+    expect(() => findRequestIdInData(deep)).not.toThrow();
+    expect(findRequestIdInData(deep)).toBeUndefined();
+    expect(findRequestIdInData({ a: { b: { headers: { 'x-request-id': 'shallow' } } }, deep })).toBe('shallow');
+  });
+
   it('returns undefined when no headers present', () => {
     const data = { body: 'hello', status: 200 };
     expect(findRequestIdInData(data)).toBeUndefined();
@@ -200,6 +208,14 @@ describe('safeStringify', () => {
   it('coerces BigInt to string instead of throwing', () => {
     const result = safeStringify({ big: 9007199254740993n });
     expect(result).toContain('9007199254740993');
+  });
+
+  it('replaces JSON nested deeper than the server accepts with a marker and never throws', () => {
+    let deep: Record<string, unknown> = { leaf: true };
+    for (let i = 0; i < 5000; i++) deep = { next: deep };
+    const result = safeStringify(deep);
+    expect(result).toContain('truncated');
+    expect(result.split('{').length).toBeLessThan(100);
   });
 });
 

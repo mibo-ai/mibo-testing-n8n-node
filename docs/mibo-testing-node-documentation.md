@@ -67,10 +67,13 @@ API keys are stored as password fields and never logged.
 |--------|--------------|-------|
 | Node name, type, parameters, and captured output | Observed | Sent in canonical spans when the supported n8n APIs expose them. |
 | Prompt, response, model, and token usage | Conditional | Depends on the executed node exposing those values in parameters or output. |
+| Configured model | Conditional | A language-model span carries the model set in its parameters only when every consumer that ran, sub-nodes and AI tools included, has exactly one wired model with a literal value, and all consumers use the same model. Expressions and masked values emit nothing. This is the configured model, not the model the provider served. |
 | Tool calls and arguments | Conditional | Enable **Return Intermediate Steps** on the AI Agent. |
 | Exact node inputs, timing, and retries | Unavailable | The community node cannot access these reliably through supported APIs. |
 
 Do not interpret unavailable values as zero; the node does not infer them from adjacent outputs or POST duration.
+
+Classifier outputs beyond index 63 are not captured.
 
 ---
 
@@ -218,6 +221,8 @@ Turn on **Include Input Data in Output** to append that summary to every origina
 
 If the trace POST failed but the workflow shouldn't error, `_miboTrace.sent` is `false` and `_miboTrace.error` holds the message.
 
+Plan-limit rejections (`AGENT_LIMIT_REACHED`, `TRACE_LIMIT_REACHED`, `UNVERIFIED_TRACE_LIMIT_REACHED`) never fail the node. They return `sent: false` with the message under both **On Error** settings. For `AGENT_LIMIT_REACHED`, Mibo holds the trace as pending. Archive an agent or upgrade, set **Agent ID** to route several workflows to one agent. Mibo-side failures never break the workflow: a `5xx`, a `429`, a timeout, a network error, and a `2xx` that is not JSON or has no `X-Mibo-Trace-Id` all return `_miboTrace.sent: false` under both **On Error** settings. A rejected API key (`401` or `403`) and an unknown agent (`PLATFORM_NOT_FOUND`, `CUSTOM_API_PLATFORM_NOT_FOUND`) throw. An invalid credential URL and a failing Agent ID expression throw as configuration errors.
+
 ---
 
 ## Payload size
@@ -277,6 +282,8 @@ The API returns `400 CUSTOM_API_PLATFORM_NOT_FOUND` in these cases:
 | `PAYLOAD_TOO_LARGE` | Trace exceeds the 10 MB limit |
 | `TRACE_TOO_DEEP` | Span fields nest more than 100 levels deep, counting JSON inside strings. The trace is not stored. |
 | `TRACE_LIMIT_REACHED` | A new trace would exceed the plan's monthly trace quota. Replacing an existing trace still succeeds. |
+| `AGENT_LIMIT_REACHED` | The plan has no free agent slot. Mibo holds the trace as pending. The node returns `sent: false` without failing. |
+| `UNVERIFIED_TRACE_LIMIT_REACHED` | The workspace reached the trace limit for unverified emails. The node returns `sent: false` without failing. |
 | `RATE_LIMIT_EXCEEDED` | More than 1000 requests per minute per API key |
 
 ---
