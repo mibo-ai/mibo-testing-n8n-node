@@ -192,6 +192,16 @@ export class MiboTesting implements INodeType {
         hint: 'Enabled by default. Hides common secrets before the trace leaves n8n.',
       },
       {
+        displayName: 'Mask Personal Data',
+        name: 'piiMasking',
+        type: 'boolean',
+        noDataExpression: true,
+        default: true,
+        description:
+          'Whether to mask email addresses, payment card numbers, and phone numbers before sending the trace. Phones are masked with a + country code, in US layouts, in Spain, Argentina, Mexico and Brazil local layouts, and as WhatsApp IDs; bare digits are masked only under phone-named keys such as phone or wa_id, and under from or recipient_id when the value is 11 to 15 digits. Turn off only if you need raw values and accept that personal data is stored in Mibo Testing.',
+        hint: 'Enabled by default, including for existing workflows. Masks values as [email], [phone], and [card].',
+      },
+      {
         displayName: 'Custom Sensitive Data Protection',
         name: 'manualRedaction',
         type: 'boolean',
@@ -392,6 +402,7 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
   const platformId = resolvePlatformId.call(this);
   const includeMetadata = this.getNodeParameter('includeMetadata', 0, false) as boolean;
   const automaticRedaction = this.getNodeParameter('automaticRedaction', 0, true) as boolean;
+  const piiMasking = this.getNodeParameter('piiMasking', 0, true) as boolean;
   const manualRedaction = this.getNodeParameter('manualRedaction', 0, false) as boolean;
   const redactionFields = this.getNodeParameter('redactionFields', 0, {}) as IDataObject;
   const options = this.getNodeParameter('options', 0, {}) as NodeOptions;
@@ -399,7 +410,12 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
 
   let redactionPolicy;
   try {
-    redactionPolicy = buildRedactionPolicy(automaticRedaction, manualRedaction, redactionFields);
+    redactionPolicy = buildRedactionPolicy(
+      automaticRedaction,
+      manualRedaction,
+      redactionFields,
+      piiMasking,
+    );
   } catch (error) {
     throw new NodeOperationError(this.getNode(), 'Invalid redaction field path', {
       description: error instanceof Error ? error.message : 'Use dot-separated field paths.',

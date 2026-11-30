@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildRedactionPolicy,
+  maskPii,
   REDACTED_VALUE,
   redactCapture,
   validateRedactionPath,
@@ -49,7 +50,7 @@ describe('redactCapture', () => {
   };
 
   it('redacts automatic secret keys while preserving shape and usage fields', () => {
-    const policy = buildRedactionPolicy(true, false, {});
+    const policy = buildRedactionPolicy(true, false, {}, false);
     const result = redactCapture([source], {
       workflowId: 'workflow-1',
       workflowName: 'Workflow',
@@ -122,7 +123,7 @@ describe('redactCapture', () => {
   it('redacts manual paths through arrays and nested tool arguments', () => {
     const policy = buildRedactionPolicy(true, true, {
       fieldPaths: [{ path: 'customers.*.email' }],
-    } as unknown as IDataObject);
+    } as unknown as IDataObject, false);
     const result = redactCapture([source], {
       workflowId: 'workflow-1',
       workflowName: 'Workflow',
@@ -165,7 +166,7 @@ describe('redactCapture', () => {
   });
 
   it('leaves capture values unchanged when both modes are disabled', () => {
-    const policy = buildRedactionPolicy(false, false, {});
+    const policy = buildRedactionPolicy(false, false, {}, false);
     const result = redactCapture([source], { workflowId: 'workflow-1' }, policy);
 
     expect(result.sources[0]).toEqual(source);
@@ -198,5 +199,249 @@ describe('redactCapture on deeply nested data', () => {
     let deep: unknown = 'x';
     for (let i = 0; i < levels; i++) deep = { a: deep };
     expect(() => run(deep, { payload: deep as IDataObject })).not.toThrow();
+  });
+});
+
+describe('maskPii', () => {
+  it.each([
+    // Fable's failing samples: a card beside an expiry, a CVV or a leading number.
+    ['tarjeta 4111 1111 1111 1111 12/27', 'tarjeta [card] 12/27'],
+    ['4111111111111111 12/27', '[card] 12/27'],
+    ['4111 1111 1111 1111 123', '[card] 123'],
+    ['4111 1111 1111 1111 12/27 123', '[card] 12/27 123'],
+    ['5555 5555 5555 4444 03/28', '[card] 03/28'],
+    ['3782 822463 10005 1234', '[card] 1234'],
+    ['ticket 7 4111 1111 1111 1111', 'ticket 7 [card]'],
+    ['paid 100 4111 1111 1111 1111', 'paid 100 [card]'],
+    ['id 42 4111111111111111', 'id 42 [card]'],
+    ['4111-1111-1111-1111-123', '[card]-123'],
+    ['Ana Lopez +34 612 345 678 4111 1111 1111 1111 12/27 123', 'Ana Lopez [phone] [card] 12/27 123'],
+    // Fable's failing phone samples.
+    ['+34 612 345 678 28001 Madrid', '[phone] 28001 Madrid'],
+    ['Tel: +34 612 345 678\n28001 Madrid', 'Tel: [phone]\n28001 Madrid'],
+    ['+34 612 345 678\t28001', '[phone]\t28001'],
+    ['+34612345678 612345678', '[phone] 612345678'],
+    ['+54 9 11 5555 1234 2026-11-30', '[phone] 2026-11-30'],
+    ['Contact alice@example.com today', 'Contact [email] today'],
+    ['mail first.last+tag@sub.example.co.uk.', 'mail [email].'],
+    ['call +34 612 345 678 now', 'call [phone] now'],
+    ['call +1 (555) 123-4567', 'call [phone]'],
+    ['call +34612345678', 'call [phone]'],
+    ['whatsapp:+5491155551234', 'whatsapp:[phone]'],
+    ['call (555) 123-4567 or 555-123-4567', 'call [phone] or [phone]'],
+    ['call 555.123.4567', 'call [phone]'],
+    ['card 4111 1111 1111 1111 paid', 'card [card] paid'],
+    ['card 4111-1111-1111-1111', 'card [card]'],
+    ['card 5555555555554444', 'card [card]'],
+    ['amex 378282246310005', 'amex [card]'],
+    // LatAm and Spain local layouts.
+    ['11 5555-1234', '[phone]'],
+    ['15 5555-1234', '[phone]'],
+    ['011 5555-1234', '[phone]'],
+    ['(011) 4555-1234', '[phone]'],
+    ['011-4555-1234', '[phone]'],
+    ['54 9 11 5555-1234', '[phone]'],
+    ['612 345 678', '[phone]'],
+    ['612-345-678', '[phone]'],
+    ['612 34 56 78', '[phone]'],
+    ['55 1234 5678', '[phone]'],
+    ['(55) 1234-5678', '[phone]'],
+    ['(11) 91234-5678', '[phone]'],
+    ['11 91234-5678', '[phone]'],
+    ['tel 612 345 678.', 'tel [phone].'],
+    // WhatsApp identifiers.
+    ['5491155551234@s.whatsapp.net', '[phone]'],
+    ['5491155551234@c.us', '[phone]'],
+    ['5491155551234-1612345678@g.us', '[phone]'],
+    ['https://wa.me/5491155551234', 'https://wa.me/[phone]'],
+  ])('masks %s', (input, expected) => {
+    expect(maskPii(input).value).toBe(expected);
+  });
+
+  it.each([
+    '550e8400-e29b-41d4-a716-446655440000',
+    '4bf92f3568bd4a1f9c3a5e1d2b7f8a90',
+    '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01',
+    '2026-11-30T10:15:30.123Z',
+    '2026-11-30T10:15:30+01:00',
+    '2026-11-30T10:15:30+0100',
+    '2026-11-30 10:15:30',
+    '1732960000000',
+    '1732960000000000',
+    'Total: $1,234.56 (+12.50 tax)',
+    '1.234.567,89 EUR',
+    'ORD-123-456-7890',
+    'order 20261130123456',
+    'order #1234567890',
+    'version 2.1.0 build 12.34.56',
+    'node@20.11.1 react@18.3.1 n8n-nodes-base.httpRequest@4.2',
+    'req_1234567890abcdef',
+    'gpt-4o-2024-08-06 claude-3-5-sonnet-20241022',
+    'user@localhost',
+    '@mention and a @ b',
+    '4111111111111112',
+    '9111111111111111',
+    '123-45-6789',
+    '-34.603722,-58.381592',
+    'lat +34.052235, lon -118.243683',
+    '10.0.19045.3803',
+    '2026-11-30 2026-12-31',
+    '1234 5678 9012 3456 7890 1234',
+    '5491155551234',
+    '612345678',
+    'seq 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20',
+    'dates 2026 11 30 2026 12 01 2026 12 02',
+    '2026-11-30 2026-12-01 2026-12-02',
+    '2024-2025 season, 1000-2000 units',
+    'pages 12 2020-2030',
+  ])('leaves %s unchanged', (input) => {
+    const result = maskPii(input);
+    expect(result.value).toBe(input);
+    expect(result.matches).toBe(0);
+  });
+
+  it('counts every mask', () => {
+    expect(maskPii('a@b.io, c@d.io and +34 612 345 678').matches).toBe(3);
+  });
+
+  it.each([
+    ['"a@" repeated', 'a@'.repeat(5_000_000)],
+    ['digit groups', '4 '.repeat(5_000_000)],
+    ['digit groups ending in a letter', `${'1 '.repeat(5_000_000)}a`],
+    ['phone-like groups', '555 123 '.repeat(1_250_000)],
+    ['plus groups', '+1 2 '.repeat(2_000_000)],
+    ['dashes', '1-'.repeat(5_000_000)],
+    ['long local part', `${'a.'.repeat(5_000_000)}@x`],
+  ])('stays fast on 10 MB of %s', (_name, input) => {
+    const start = Date.now();
+    maskPii(input);
+    expect(Date.now() - start).toBeLessThan(5000);
+  });
+});
+
+describe('generic phone keys', () => {
+  it.each([
+    ['a date', '2026-11-30'],
+    ['a name', 'Ana Lopez'],
+    ['a city', 'Buenos Aires'],
+    ['a range', '1000-2000'],
+    ['a number', 1732960000],
+    ['a short id', '12345678'],
+  ])('leaves %s under from and recipient_id unchanged', (_label, value) => {
+    const policy = buildRedactionPolicy(true, false, {});
+    const result = redactCapture(
+      [{ nodeName: 'N', type: 't', status: 'success', items: [{ from: value, recipient_id: value }] }],
+      { workflowId: 'w', workflowName: 'W', timestamp: '2026-01-01T00:00:00.000Z' },
+      policy,
+    );
+    expect(result.sources[0].items[0]).toEqual({ from: value, recipient_id: value });
+  });
+
+  it('masks an email under from through the email rule', () => {
+    const policy = buildRedactionPolicy(true, false, {});
+    const result = redactCapture(
+      [{ nodeName: 'N', type: 't', status: 'success', items: [{ from: 'ana@example.com' }] }],
+      { workflowId: 'w', workflowName: 'W', timestamp: '2026-01-01T00:00:00.000Z' },
+      policy,
+    );
+    expect(result.sources[0].items[0]).toEqual({ from: '[email]' });
+  });
+
+  it('masks the WhatsApp id shape, with or without a plus', () => {
+    const policy = buildRedactionPolicy(true, false, {});
+    const result = redactCapture(
+      [{ nodeName: 'N', type: 't', status: 'success', items: [{ from: '+5491155551234', recipient_id: '34612345678' }] }],
+      { workflowId: 'w', workflowName: 'W', timestamp: '2026-01-01T00:00:00.000Z' },
+      policy,
+    );
+    expect(result.sources[0].items[0]).toEqual({ from: '[phone]', recipient_id: '[phone]' });
+  });
+});
+
+describe('phone-shaped keys', () => {
+  it('masks bare-digit WhatsApp ids and numeric phones by key', () => {
+    const policy = buildRedactionPolicy(true, false, {});
+    const result = redactCapture(
+      [
+        {
+          nodeName: 'WhatsApp Trigger',
+          type: 'trigger',
+          status: 'success',
+          items: [
+            {
+              wa_id: '5491155551234',
+              from: '5491155551234',
+              recipient_id: '5491155551234',
+              range: { from: 1732960000 },
+              contacts: [{ phone: 34612345678, order_id: 5491155551234 }],
+              display_phone_number: '34 612 345 678',
+              mobile: 'n/a',
+            },
+          ],
+        },
+      ],
+      { workflowId: 'w', workflowName: 'W', timestamp: '2026-01-01T00:00:00.000Z' },
+      policy,
+    );
+    expect(result.sources[0].items[0]).toEqual({
+      wa_id: '[phone]',
+      from: '[phone]',
+      recipient_id: '[phone]',
+      range: { from: 1732960000 },
+      contacts: [{ phone: '[phone]', order_id: 5491155551234 }],
+      display_phone_number: '[phone]',
+      mobile: 'n/a',
+    });
+  });
+});
+
+describe('default PII masking in redactCapture', () => {
+  const sourceWith = (items: IDataObject[]) => ({
+    nodeName: 'Agent',
+    type: 'agent',
+    status: 'success' as const,
+    items,
+  });
+  const metadata = { workflowId: 'w', workflowName: 'W', timestamp: '2026-01-01T00:00:00.000Z' };
+  const items = [
+    {
+      output: 'Reach me at bob@example.com',
+      intermediateSteps: [
+        {
+          observation: JSON.stringify([
+            { response: JSON.stringify({ contact: 'call +34 612 345 678', id: 'req_42' }) },
+          ]),
+        },
+      ],
+    },
+  ];
+
+  it('masks PII in outputs, metadata and JSON strings inside tool results', () => {
+    const policy = buildRedactionPolicy(true, false, {});
+    const result = redactCapture([sourceWith(items)], { ...metadata, note: 'x@y.io' }, policy);
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain('bob@example.com');
+    expect(serialized).not.toContain('612 345 678');
+    expect(serialized).not.toContain('x@y.io');
+    expect(serialized).toContain('[email]');
+    expect(serialized).toContain('[phone]');
+    expect(serialized).toContain('req_42');
+    expect(result.summary).toMatchObject({ piiEnabled: true });
+    expect(result.summary.valuesRedacted).toBeGreaterThanOrEqual(3);
+  });
+
+  it('masks PII even when secret protection is off', () => {
+    const policy = buildRedactionPolicy(false, false, {});
+    const result = redactCapture([sourceWith([{ output: 'bob@example.com', password: 'p' }])], metadata, policy);
+    expect(result.sources[0].items[0]).toEqual({ output: '[email]', password: 'p' });
+  });
+
+  it('keeps raw values when PII masking is turned off', () => {
+    const policy = buildRedactionPolicy(true, false, {}, false);
+    const result = redactCapture([sourceWith(items)], metadata, policy);
+    const serialized = JSON.stringify(result.sources);
+    expect(serialized).toContain('bob@example.com');
+    expect(serialized).toContain('612 345 678');
+    expect(result.summary).toMatchObject({ piiEnabled: false, valuesRedacted: 0 });
   });
 });

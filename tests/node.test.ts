@@ -113,8 +113,9 @@ function createMockExecuteFunctions(overrides: MockOverrides = {}) {
     getInputData: vi.fn(() => inputItems),
     getExecutionId: vi.fn(() => overrides.executionId ?? 'exec-1'),
     getNode: vi.fn(() => ({ name: 'Mibo Testing' }) as INode),
-    getNodeParameter: vi.fn((name: string) => {
-      const value = nodeParams[name];
+    getNodeParameter: vi.fn((name: string, _itemIndex?: number, fallback?: unknown) => {
+      // Like n8n, a parameter a saved workflow never stored resolves to the caller's fallback.
+      const value = name in nodeParams ? nodeParams[name] : fallback;
       if (value instanceof Error) throw value;
       return value;
     }),
@@ -537,8 +538,48 @@ describe('MiboTesting.execute', () => {
       expect(result[0][0].json).toMatchObject(inputItems[0].json);
       expect((result[0][0].json._miboTrace as IDataObject).redaction).toMatchObject({
         automaticEnabled: true,
+        piiEnabled: true,
         manualEnabled: false,
       });
+    });
+
+    it('masks personal data by default for workflows saved before the setting existed', async () => {
+      const { mock } = createMockExecuteFunctions({
+        itemsProxy: {
+          Webhook: [{ body: 'safe' }],
+          'HTTP Request': [{ contact: 'jane@example.com' }],
+          'AI Agent': [{ output: 'done' }],
+        },
+      });
+      const result = await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      const httpSpan = payload.spans.find((span) => span.name === 'HTTP Request');
+      expect(httpSpan?.attributes['n8n.node.output']).toContain('[email]');
+      expect(JSON.stringify(payload)).not.toContain('jane@example.com');
+      expect((result[0][0].json._miboTrace as IDataObject).redaction).toMatchObject({
+        piiEnabled: true,
+      });
+    });
+
+    it('sends raw personal data when Mask Personal Data is turned off', async () => {
+      const { mock } = createMockExecuteFunctions({
+        params: { piiMasking: false },
+        itemsProxy: {
+          Webhook: [{ body: 'safe' }],
+          'HTTP Request': [{ contact: 'jane@example.com' }],
+          'AI Agent': [{ output: 'done' }],
+        },
+      });
+      await node.execute.call(mock);
+
+      const payload = mockSendTrace.mock.calls[0][3] as CanonicalTracePayload;
+      expect(JSON.stringify(payload)).toContain('jane@example.com');
+    });
+
+    it('declares Mask Personal Data on by default', () => {
+      const property = node.description.properties.find((p) => p.name === 'piiMasking');
+      expect(property?.default).toBe(true);
     });
 
     it('declares the single capture operation as the default so saved workflows keep working', () => {
