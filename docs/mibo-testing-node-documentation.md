@@ -73,6 +73,8 @@ API keys are stored as password fields and never logged.
 
 Do not interpret unavailable values as zero; the node does not infer them from adjacent outputs or POST duration.
 
+Classifier outputs beyond index 63 are not captured.
+
 ---
 
 ## Trace payload

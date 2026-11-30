@@ -121,5 +121,21 @@ export async function sendTrace(
   if (typeof response?.body !== 'object' || response.body === null) {
     throw new Error('Mibo returned a response that is not JSON, so the trace may not have arrived');
   }
+  // Mibo answers 200 or 201 with an object body and the trace id in X-Mibo-Trace-Id. An array,
+  // `success: false` or a missing id is not that answer.
+  const body = response.body as Record<string, unknown>;
+  if (Array.isArray(body) || body.success === false) {
+    throw new Error('Mibo returned an unexpected response, so the trace may not have arrived');
+  }
+  if (!traceIdHeader(response)) {
+    throw new Error('Mibo returned no trace id, so the trace may not have arrived');
+  }
   return response;
+}
+
+export function traceIdHeader(response: MiboSuccessResponse): string | undefined {
+  const value = Object.entries(response.headers ?? {}).find(
+    ([name]) => name.toLowerCase() === 'x-mibo-trace-id',
+  )?.[1];
+  return value || undefined;
 }

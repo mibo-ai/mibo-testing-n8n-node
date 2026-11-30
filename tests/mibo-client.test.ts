@@ -204,7 +204,7 @@ describe('getPayloadSizeWarning', () => {
 
 describe('sendTrace', () => {
   it('does not follow redirects, so the API key never leaves the configured host', async () => {
-    const httpRequest = vi.fn(async () => ({ headers: {}, body: {} }));
+    const httpRequest = vi.fn(async () => ({ headers: { 'x-mibo-trace-id': 't1' }, body: {} }));
     const node = { helpers: { httpRequest } } as unknown as IExecuteFunctions;
     await sendTrace(node, 'https://api.example.com', 'key', { spans: [] } as never, 1000);
     expect(httpRequest).toHaveBeenCalledWith(
@@ -225,4 +225,24 @@ describe('sendTrace', () => {
       ).rejects.toThrow('not JSON');
     },
   );
+
+  it.each([
+    ['an array body', {}, []],
+    ['success false', {}, { success: false }],
+    ['a missing trace id', {}, {}],
+  ])('rejects a 200 with %s', async (_case, headers, body) => {
+    const httpRequest = vi.fn(async () => ({ headers, body }));
+    const node = { helpers: { httpRequest } } as unknown as IExecuteFunctions;
+    await expect(
+      sendTrace(node, 'https://api.example.com', 'key', { spans: [] } as never, 1000),
+    ).rejects.toThrow('may not have arrived');
+  });
+
+  it('accepts an object body with a trace id header', async () => {
+    const httpRequest = vi.fn(async () => ({ headers: { 'X-Mibo-Trace-Id': 't1' }, body: {} }));
+    const node = { helpers: { httpRequest } } as unknown as IExecuteFunctions;
+    await expect(
+      sendTrace(node, 'https://api.example.com', 'key', { spans: [] } as never, 1000),
+    ).resolves.toBeDefined();
+  });
 });

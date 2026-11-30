@@ -409,7 +409,7 @@ describe('MiboTesting.execute', () => {
       expect(result[0][0].json._miboTrace).toMatchObject({ traceId });
     });
 
-    it('returns unknown when the response has no trace ID header', async () => {
+    it('reports sent false when the response has no trace ID header', async () => {
       const { mock, httpRequest } = createMockExecuteFunctions();
       const actual = await vi.importActual<typeof import('../nodes/MiboTesting/mibo-client')>(
         '../nodes/MiboTesting/mibo-client',
@@ -422,7 +422,7 @@ describe('MiboTesting.execute', () => {
       httpRequest.mockResolvedValueOnce({ headers: {}, body: {} });
 
       const result = await node.execute.call(mock);
-      expect(result[0][0].json._miboTrace).toMatchObject({ traceId: 'unknown' });
+      expect(result[0][0].json._miboTrace).toMatchObject({ sent: false });
     });
 
     describe('Mibo API URL credential', () => {

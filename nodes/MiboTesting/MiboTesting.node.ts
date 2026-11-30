@@ -32,6 +32,7 @@ import {
   isSetupError,
   parseErrorResponse,
   sendTrace,
+  traceIdHeader,
 } from './mibo-client';
 import { buildRedactionPolicy, redactCapture } from './redaction';
 import type { NodeOptions, SpanSource } from './types';
@@ -614,10 +615,7 @@ async function runExecute(this: IExecuteFunctions): Promise<INodeExecutionData[]
 
     const traceInfo: IDataObject = {
       sent: true,
-      traceId:
-        Object.entries(response?.headers || {}).find(
-          ([name]) => name.toLowerCase() === 'x-mibo-trace-id',
-        )?.[1] || 'unknown',
+      traceId: traceIdHeader(response),
       platformId: platformId || 'resolved-from-api-key',
       requestId: requestId || null,
       requestIdSource,

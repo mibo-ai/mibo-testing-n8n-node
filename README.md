@@ -151,7 +151,7 @@ The node returns one structured summary by default, without repeating the input 
 
 `miboUrl` is present only when the credential uses the default Mibo API URL.
 
-The `traceId` comes from the Mibo API response header and is `unknown` if the header is missing.
+The `traceId` comes from the Mibo API response header. A response without it is reported as `sent: false`.
 
 ### When Mibo is unavailable
 
