@@ -99,8 +99,10 @@ const PHONE_KEYS = new Set([
 // A phone-named JSON key followed by a bare number inside free text, such as an agent reply that
 // quotes `{"wa_id":"5491155551234"}`. The key is at most 40 characters between quotes and the value
 // is bounded, so the scan stays linear. The key list and digit rules are the ones used for
-// structured values.
-const EMBEDDED_PHONE_KEY_VALUE_PATTERN = /("([A-Za-z_ -]{1,40})"\s*:\s*)("?)(\+?\d{7,15})(?!\d)/g;
+// structured values, so a quoted value is a string and an unquoted one is a number. A backslash
+// before a quote covers JSON that sits inside a JSON string.
+const EMBEDDED_PHONE_KEY_VALUE_PATTERN =
+  /(\\?"([A-Za-z_ -]{1,40})\\?"\s*:\s*)(\\?"?)(\+?\d{7,15})(?!\d)/g;
 
 function luhnValid(digits: string, start: number, length: number): boolean {
   let sum = 0;
@@ -185,7 +187,7 @@ export function maskPii(text: string): RedactionResult {
     EMBEDDED_PHONE_KEY_VALUE_PATTERN,
     (whole, head: string, key: string, quote: string, digits: string) => {
       if (!PHONE_KEYS.has(normalizeKey(key))) return whole;
-      const masked = maskPhoneKeyValue(key, digits);
+      const masked = maskPhoneKeyValue(key, quote === '' ? Number(digits) : digits);
       if (!masked) return whole;
       matches += masked.matches;
       return `${head}${quote}${PII_MARKERS.phone}`;
