@@ -445,3 +445,47 @@ describe('default PII masking in redactCapture', () => {
     expect(result.summary).toMatchObject({ piiEnabled: false, valuesRedacted: 0 });
   });
 });
+
+describe('phone ids in JSON embedded in free text', () => {
+  const policy = buildRedactionPolicy(true, false, {});
+  const maskReply = (reply: string) =>
+    redactCapture(
+      [{ nodeName: 'N', type: 't', status: 'success', items: [{ output: reply }] }],
+      { workflowId: 'w', workflowName: 'W', timestamp: '2026-01-01T00:00:00.000Z' },
+      policy,
+    ).sources[0].items[0].output;
+
+  it.each([
+    ['wa_id quoted', 'Here is the data: {"wa_id":"5491155551234"}', 'Here is the data: {"wa_id":"[phone]"}'],
+    ['wa_id unquoted', 'data {"wa_id": 5491155551234, "x": 1}', 'data {"wa_id": [phone], "x": 1}'],
+    ['from quoted', 'msg {"from" : "5491155551234"} ok', 'msg {"from" : "[phone]"} ok'],
+    ['escaped quotes from the E2E', String.raw`Here is the data: {\"wa_id\":\"5491155551234\"}`, String.raw`Here is the data: {\"wa_id\":\"[phone]\"}`],
+    ['escaped unquoted value', String.raw`{\"wa_id\":5491155551234}`, String.raw`{\"wa_id\":[phone]}`],
+    ['from epoch as a string, like structured data', '{"from":"1764500000000"}', '{"from":"[phone]"}'],
+    ['recipient_id quoted', 'sent {"recipient_id":"34612345678"}', 'sent {"recipient_id":"[phone]"}'],
+    ['phone quoted', 'x {"phone": "612345678"}', 'x {"phone": "[phone]"}'],
+    ['msisdn unquoted', 'x {"msisdn":612345678}', 'x {"msisdn":[phone]}'],
+  ])('masks %s', (_label, input, expected) => {
+    expect(maskReply(input)).toBe(expected);
+  });
+
+  it.each([
+    ['a non-phone key', '{"order_id":"5491155551234"}'],
+    ['a key that only contains a phone key', '{"from_date":"5491155551234"}'],
+    ['an unquoted number under recipient_id', '{"recipient_id":34612345678}'],
+    ['an unquoted epoch under from', '{"from":1764500000000}'],
+    ['an unquoted epoch under from, escaped', String.raw`{\"from\":1764500000000}`],
+    ['from with a short number', '{"from":"20261201"}'],
+    ['wa_id with a non-numeric value', '{"wa_id":"abc"}'],
+    ['a bare number outside a key', 'call id 5491155551234 later'],
+  ])('leaves %s unchanged', (_label, input) => {
+    expect(maskReply(input)).toBe(input);
+  });
+
+  it('stays fast on a long run of key-like characters', () => {
+    const input = `"${'a_'.repeat(5000)}": `.repeat(50);
+    const start = Date.now();
+    maskReply(input);
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+});
