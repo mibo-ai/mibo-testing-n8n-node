@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.1](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.2.0...n8n-nodes-mibo-testing-v2.2.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **node:** mask phone ids in JSON embedded in free text ([#32](https://github.com/mibo-ai/mibo-testing-n8n-node/issues/32)) ([10f9dca](https://github.com/mibo-ai/mibo-testing-n8n-node/commit/10f9dcaf57572ace7b94fedad2386258c35ce9bf))
+
 ## [2.2.0](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.1.0...n8n-nodes-mibo-testing-v2.2.0) (2026-11-30)
 
 
