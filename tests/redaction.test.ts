@@ -263,6 +263,9 @@ describe('maskPii', () => {
     ['06 1234 5678', '[phone]'],
     ['021 123 4567', '[phone]'],
     ['912 345 678', '[phone]'],
+    ['06.12.34.56.78', '[phone]'],
+    ['Tel 0171 2345678', 'Tel [phone]'],
+    ['ref 06 12 34 56 78 and call 06 12 34 56 78', 'ref 06 12 34 56 78 and call [phone]'],
     // WhatsApp identifiers.
     ['5491155551234@s.whatsapp.net', '[phone]'],
     ['5491155551234@c.us', '[phone]'],
@@ -322,6 +325,21 @@ describe('maskPii', () => {
     'wf-0171-2345678',
     'exec_06_12_34_56_78',
     'x 0171 2345678a',
+    // Amounts, references and dated values that the national layouts must not take.
+    '250 000 000',
+    '600 000 000',
+    '200.000.000',
+    '1 250 000 EUR',
+    'invoice 0123 456789',
+    'Ref: 0123 456789',
+    'order #0123 456789',
+    'build 0123.4567.8901',
+    '06.12.26 15.30',
+    '06.12.2026 15.30',
+    '06-12-26 15-30',
+    '02.12.26 10.15',
+    '15.30 06.12.26',
+    '12.05.2026 09.45.30',
   ])('leaves %s unchanged', (input) => {
     const result = maskPii(input);
     expect(result.value).toBe(input);
@@ -330,9 +348,9 @@ describe('maskPii', () => {
 
   it('masks national layouts in a 1 MB input in linear time', () => {
     const start = Date.now();
-    const result = maskPii('call 06 12 34 56 78 or 0171 2345678 now. '.repeat(25_000));
+    const result = maskPii('call 06 12 34 56 78 or 0171 2345678 now. 06 12 34 56 7a '.repeat(18_000));
     expect(Date.now() - start).toBeLessThan(5000);
-    expect(result.matches).toBe(50_000);
+    expect(result.matches).toBe(36_000);
   });
 
   it('counts every mask', () => {

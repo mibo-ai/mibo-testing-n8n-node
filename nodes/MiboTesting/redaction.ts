@@ -61,29 +61,48 @@ const EMAIL_PATTERN =
 // code or date after the phone is left alone. Newlines and tabs never join digit groups.
 const INTERNATIONAL_PHONE_PATTERN = /(?<![\w+])\+\d(?:[ ()-]{0,3}\d){7,14}(?!\w)/g;
 // National layouts that carry a separator or parenthesis, which tells them apart from plain IDs.
-// Patterns mirror Mibo's server-side redaction rules (national phone layouts), so the node and the
-// server detect the same layouts: US, Spain and Portugal mobile, LatAm, Portugal landline, France, UK,
-// Italy landline and Germany. Order matches the
-// source. Re-copy the patterns verbatim when the source changes, except `us`.
+// The layouts follow Mibo's server-side redaction rules (national phone layouts), so the node and the
+// server detect the same countries: US, Spain and Portugal mobile, LatAm, Portugal landline, France,
+// UK, Italy landline and Germany. They are narrower than the server patterns on purpose, because
+// amounts, references and dates have the same digit groups:
+// - Spain and Portugal groups of `000`, and Portugal `2xx xxx xxx`, are amounts.
+// - Spain, Portugal, Italy and Germany use no dot separator, so `200.000.000` and `0123.4567.8901` stay.
+// - France needs one separator throughout, so a date and a time such as `06.12.26 15.30` stay.
+// - A reference keyword or `#` just before the number leaves it alone.
+const NOT_REFERENCE = String.raw`(?<!\b(?:invoice|order|ref|reference|id|ticket|case)[ :.]{0,3})(?<!#\s?)`;
+const nationalPhone = (body: string): RegExp => new RegExp(body, 'gi');
 const NATIONAL_PHONE_PATTERNS = [
   // us. Stricter than the source: a leading `-` or `.` keeps order IDs such as `ORD-123-456-7890`
   // intact, which the node has always left unchanged.
   /(?<![\w.+-])(?:\(\d{3}\)\s?|\d{3}[\s.-])\d{3}[\s.-]\d{4}(?![\w-])/g,
   // es-pt-mobile
-  /(?<![\w.,+-])[6-9]\d{2}(?:[ .-]\d{3}[ .-]\d{3}|[ .-]\d{2}[ .-]\d{2}[ .-]\d{2})(?![\w-]|[.,]\d)/g,
+  nationalPhone(
+    String.raw`(?<![\w.,+-])${NOT_REFERENCE}[6-9]\d{2}(?:[ -](?!000)\d{3}[ -](?!000)\d{3}|[ -]\d{2}[ -]\d{2}[ -]\d{2})(?![\w-]|[.,]\d)`,
+  ),
   // latam
   /(?<![\w.,+-])(?:(?:\(0?\d{2,4}\)[ -]?|(?:11|15|0\d{2,4})[ -])\d{4}-\d{4}|54 9[ -]\d{2,4}[ -]\d{4}[ -]?\d{4}|(?:\(\d{2}\)[ -]?|\d{2} )9\d{4}-\d{4}|\(?(?:55|33|81)\)?[ -]\d{4}[ -]\d{4})(?![\w-]|[.,]\d)/g,
   // pt-landline
-  /(?<![\w.,+-])(?<!\d[ .-])(?:2\d[ .-]\d{3}[ .-]\d{4}|2\d{2}[ .-]\d{3}[ .-]\d{3})(?![\w-]|[.,]\d)/g,
+  nationalPhone(
+    String.raw`(?<![\w.,+-])(?<!\d[ -])${NOT_REFERENCE}2\d[ -]\d{3}[ -]\d{4}(?![\w-]|[.,]\d)`,
+  ),
   // fr
-  /(?<![\w.,+-])(?<!\d[ .-])0[1-9](?:[ .-]\d{2}){4}(?![\w-]|[.,]\d)/g,
+  nationalPhone(
+    String.raw`(?<![\w.,+-])(?<!\d[ .-])${NOT_REFERENCE}0[1-9]([ .-])\d{2}\1\d{2}\1\d{2}\1\d{2}(?![\w-]|[.,]\d)`,
+  ),
   // uk
-  /(?<![\w.,+-])(?<!\d[ .-])(?:07\d{3}[ .-]\d{3}[ .-]?\d{3}|02\d[ .-]\d{4}[ .-]\d{4}|01\d{2,3}[ .-]\d{3}[ .-]\d{3,4}|01\d{3}[ .]\d{5,6})(?![\w-]|[.,]\d)/g,
+  nationalPhone(
+    String.raw`(?<![\w.,+-])(?<!\d[ -])${NOT_REFERENCE}(?:07\d{3}[ -]\d{3}[ -]?\d{3}|02\d[ -]\d{4}[ -]\d{4}|01\d{2,3}[ -]\d{3}[ -]\d{3,4}|01\d{3} \d{5,6})(?![\w-]|[.,]\d)`,
+  ),
   // it-landline
-  /(?<![\w.,+-])(?<!\d[ .-])0[1-9]\d{0,2}(?:[ .-]\d{3,4}[ .-]\d{3,4}|[ .]\d{6,8})(?![\w-]|[.,]\d)/g,
+  nationalPhone(
+    String.raw`(?<![\w.,+-])(?<!\d[ -])${NOT_REFERENCE}0[1-9]\d{0,2}(?:[ -]\d{3,4}[ -]\d{3,4}| \d{6,8})(?![\w-]|[.,]\d)`,
+  ),
   // de
-  /(?<![\w.,+-])(?<!\d[ .-])(?:01[5-7]\d[ /.-]\d{7,8}|01[5-7]\d[ .-]\d{3}[ .-]\d{4,5}|0[2-9]\d{1,4}[ /.-]\d{5,8}(?:[ .-]\d{2,4})?)(?![\w-]|[.,]\d)/g,
+  nationalPhone(
+    String.raw`(?<![\w.,+-])(?<!\d[ -])${NOT_REFERENCE}(?:01[5-7]\d[ /-]\d{7,8}|01[5-7]\d[ -]\d{3}[ -]\d{4,5}|0[2-9]\d{1,4}[ /-]\d{5,8}(?:[ -]\d{2,4})?)(?![\w-]|[.,]\d)`,
+  ),
 ];
+
 // WhatsApp identifiers: `5491155551234@s.whatsapp.net`, group `…-1612345678@g.us`, `wa.me/…`.
 const WHATSAPP_JID_PATTERN =
   /(?<![\w-])\d{7,15}(?:-\d{1,20})?@(?:s\.whatsapp\.net|c\.us|g\.us)(?![\w-])/g;
