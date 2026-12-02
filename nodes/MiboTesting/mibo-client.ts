@@ -1,9 +1,15 @@
 import type { IDataObject, IExecuteFunctions, IHttpRequestMethods } from 'n8n-workflow';
+import { sleep } from 'n8n-workflow';
 import {
   AGENT_NOT_FOUND_CODES,
   ERROR_CODES,
   MAX_PAYLOAD_SIZE_MB,
   NON_FATAL_LIMIT_CODES,
+  RETRY_BACKOFF_BASE_MS,
+  RETRY_BUDGET_MS,
+  RETRY_JITTER_MS,
+  RETRY_MAX_ATTEMPTS,
+  RETRYABLE_STATUSES,
 } from './constants';
 import type { CanonicalTracePayload, MiboErrorResponse, MiboSuccessResponse } from './types';
 
@@ -89,6 +95,57 @@ export function getPayloadSizeWarning(sizeBytes: number): string | null {
   return null;
 }
 
+function retryAfterMs(error: unknown): number | undefined {
+  const headers = (error as { response?: { headers?: Record<string, unknown> } }).response?.headers;
+  const entry = Object.entries(headers ?? {}).find(
+    ([name]) => name.toLowerCase() === 'retry-after',
+  );
+  const seconds = Number(entry?.[1]);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
+}
+
+/**
+ * Transient means the same request may succeed a moment later: a busy or rate-limited Mibo, a bad
+ * gateway, or no HTTP answer at all (reset, timeout). Every other 4xx or 5xx is final.
+ */
+function isTransient(error: unknown): boolean {
+  const status = httpStatus(error);
+  return status === undefined || RETRYABLE_STATUSES.includes(status);
+}
+
+/**
+ * Posts with at most RETRY_MAX_ATTEMPTS attempts and RETRY_BUDGET_MS of total waiting, because the
+ * node blocks the user's workflow. The wait honors Retry-After plus jitter so rejected requests do
+ * not collide again. Retrying is safe: every attempt carries the same x-request-id, which Mibo
+ * stores as the trace's external id, so a repeat updates the trace instead of duplicating it.
+ */
+async function postWithRetry(
+  node: IExecuteFunctions,
+  options: Parameters<IExecuteFunctions['helpers']['httpRequest']>[0],
+): Promise<unknown> {
+  let waitedMs = 0;
+  for (let attempt = 1; ; attempt++) {
+    let failure: unknown;
+    try {
+      return await node.helpers.httpRequest(options);
+    } catch (error) {
+      failure = error;
+    }
+    const delayMs =
+      (retryAfterMs(failure) ?? RETRY_BACKOFF_BASE_MS * 2 ** (attempt - 1)) +
+      Math.random() * RETRY_JITTER_MS;
+    if (
+      attempt >= RETRY_MAX_ATTEMPTS ||
+      !isTransient(failure) ||
+      waitedMs + delayMs > RETRY_BUDGET_MS
+    ) {
+      throw failure;
+    }
+    waitedMs += delayMs;
+    await sleep(delayMs);
+  }
+}
+
 export async function sendTrace(
   node: IExecuteFunctions,
   serverUrl: string,
@@ -106,7 +163,7 @@ export async function sendTrace(
     headers['x-request-id'] = requestId;
   }
 
-  const response = (await node.helpers.httpRequest({
+  const response = (await postWithRetry(node, {
     method: 'POST' as IHttpRequestMethods,
     url: `${serverUrl}/public/traces`,
     headers,

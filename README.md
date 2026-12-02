@@ -159,6 +159,8 @@ The `traceId` comes from the Mibo API response header. A response without it is 
 
 Tracing never breaks your workflow because Mibo is down. A Mibo `5xx`, a rate limit, a timeout, a network error, or a `200` whose body is not JSON (for example an HTML page from a proxy) returns `_miboTrace` with `sent: false` and the reason in `error`, under either **On Error** setting. The plan-limit rejections behave the same way.
 
+Before giving up, the node retries a busy or transient answer (`429`, `502`, `503`, `504`, a timeout or a network reset). It makes at most 3 attempts and waits no more than about 4 seconds in total, honoring `Retry-After` with a little jitter. Every attempt sends the same `x-request-id`, so a retry never creates a duplicate trace. Other `4xx` answers are not retried. If Mibo stays busy, the node returns `sent: false` and the workflow continues.
+
 Setup mistakes still throw, so you see them: a rejected Mibo API key (`401` or `403`), an invalid Mibo API URL, an Agent ID that is not a UUID or that Mibo does not know, and an Agent ID expression that fails.
 
 Turn on **Include Input Data in Output** to append the same `_miboTrace` summary to every original input item.
