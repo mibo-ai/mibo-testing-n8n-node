@@ -59,7 +59,8 @@ const EMAIL_PATTERN =
   /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?){0,6}\.[A-Za-z]{2,24}(?![A-Za-z0-9-])/g;
 // A `+` country code and 8 to 15 digits. The digit count bounds the match, so a number, postal
 // code or date after the phone is left alone. Newlines and tabs never join digit groups.
-const INTERNATIONAL_PHONE_PATTERN = /(?<![\w+])\+\d(?:[ ()-]{0,3}\d){7,14}(?!\w)/g;
+const INTERNATIONAL_PHONE_PATTERN =
+  /(?<![\w+])\+\d(?:[ \u00A0\u202F\u2009()-]{0,3}\d){7,14}(?!\w)/g;
 // National layouts that carry a separator or parenthesis, which tells them apart from plain IDs.
 // The layouts follow Mibo's server-side redaction rules (national phone layouts), so the node and the
 // server detect the same countries: US, Spain and Portugal mobile, LatAm, Portugal landline, France,
@@ -70,7 +71,7 @@ const INTERNATIONAL_PHONE_PATTERN = /(?<![\w+])\+\d(?:[ ()-]{0,3}\d){7,14}(?!\w)
 // - France needs one separator throughout, so a date and a time such as `06.12.26 15.30` stay.
 // - A reference keyword or `#` just before the number leaves it alone. The US, LatAm and `+`
 //   patterns have no such guard.
-const NOT_REFERENCE = String.raw`(?<!\b(?:invoice|order|ref|reference|id|ticket|case)[ :.]{0,3})(?<!#\s?)`;
+const NOT_REFERENCE = String.raw`(?<!\b(?:invoice|order|ref|reference|id|ticket|case)[ \u00A0\u202F\u2009:.]{0,3})(?<!#\s?)`;
 const nationalPhone = (body: string): RegExp => new RegExp(body, 'gi');
 const NATIONAL_PHONE_PATTERNS = [
   // us. Stricter than the source: a leading `-` or `.` keeps order IDs such as `ORD-123-456-7890`
@@ -78,29 +79,29 @@ const NATIONAL_PHONE_PATTERNS = [
   /(?<![\w.+-])(?:\(\d{3}\)\s?|\d{3}[\s.-])\d{3}[\s.-]\d{4}(?![\w-])/g,
   // es-pt-mobile
   nationalPhone(
-    String.raw`(?<![\w.,+-])${NOT_REFERENCE}[6-9]\d{2}(?:[ -](?!000)\d{3}[ -](?!000)\d{3}|([ .-])\d{2}\1\d{2}\1\d{2})(?![\w-]|[.,]\d)`,
+    String.raw`(?<![\w.,+-])${NOT_REFERENCE}[6-9]\d{2}(?:[ \u00A0\u202F\u2009-](?!000)\d{3}[ \u00A0\u202F\u2009-](?!000)\d{3}|(?:[ \u00A0\u202F\u2009]\d{2}){3}|(?:\.\d{2}){3}|(?:-\d{2}){3})(?![\w-]|[.,]\d)`,
   ),
   // latam
-  /(?<![\w.,+-])(?:(?:\(0?\d{2,4}\)[ -]?|(?:11|15|0\d{2,4})[ -])\d{4}-\d{4}|54 9[ -]\d{2,4}[ -]\d{4}[ -]?\d{4}|(?:\(\d{2}\)[ -]?|\d{2} )9\d{4}-\d{4}|\(?(?:55|33|81)\)?[ -]\d{4}[ -]\d{4})(?![\w-]|[.,]\d)/g,
+  /(?<![\w.,+-])(?:(?:\(0?\d{2,4}\)[ \u00A0\u202F\u2009-]?|(?:11|15|0\d{2,4})[ \u00A0\u202F\u2009-])\d{4}-\d{4}|54[ \u00A0\u202F\u2009]9[ \u00A0\u202F\u2009-]\d{2,4}[ \u00A0\u202F\u2009-]\d{4}[ \u00A0\u202F\u2009-]?\d{4}|(?:\(\d{2}\)[ \u00A0\u202F\u2009-]?|\d{2}[ \u00A0\u202F\u2009])9\d{4}-\d{4}|\(?(?:55|33|81)\)?[ \u00A0\u202F\u2009-]\d{4}[ \u00A0\u202F\u2009-]\d{4})(?![\w-]|[.,]\d)/g,
   // pt-landline
   nationalPhone(
-    String.raw`(?<![\w.,+-])(?<!\d[ -])${NOT_REFERENCE}2\d[ -]\d{3}[ -]\d{4}(?![\w-]|[.,]\d)`,
+    String.raw`(?<![\w.,+-])(?<!\d[ \u00A0\u202F\u2009-])${NOT_REFERENCE}2\d[ \u00A0\u202F\u2009-]\d{3}[ \u00A0\u202F\u2009-]\d{4}(?![\w-]|[.,]\d)`,
   ),
   // fr
   nationalPhone(
-    String.raw`(?<![\w.,+-])(?<!\d[ .-])${NOT_REFERENCE}0[1-9]([ .-])\d{2}\1\d{2}\1\d{2}\1\d{2}(?![\w-]|[.,]\d)`,
+    String.raw`(?<![\w.,+-])(?<!\d[ \u00A0\u202F\u2009.-])${NOT_REFERENCE}0[1-9](?:(?:[ \u00A0\u202F\u2009]\d{2}){4}|(?:\.\d{2}){4}|(?:-\d{2}){4})(?![\w-]|[.,]\d)`,
   ),
   // uk
   nationalPhone(
-    String.raw`(?<![\w.,+-])(?<!\d[ -])${NOT_REFERENCE}(?:07\d{3}[ -]\d{3}[ -]?\d{3}|02\d[ -]\d{4}[ -]\d{4}|01\d{2,3}[ -]\d{3}[ -]\d{3,4}|01\d{3} \d{5,6})(?![\w-]|[.,]\d)`,
+    String.raw`(?<![\w.,+-])(?<!\d[ \u00A0\u202F\u2009-])${NOT_REFERENCE}(?:07\d{3}[ \u00A0\u202F\u2009-]\d{3}[ \u00A0\u202F\u2009-]?\d{3}|02\d[ \u00A0\u202F\u2009-]\d{4}[ \u00A0\u202F\u2009-]\d{4}|01\d{2,3}[ \u00A0\u202F\u2009-]\d{3}[ \u00A0\u202F\u2009-]\d{3,4}|01\d{3}[ \u00A0\u202F\u2009]\d{5,6})(?![\w-]|[.,]\d)`,
   ),
   // it-landline
   nationalPhone(
-    String.raw`(?<![\w.,+-])(?<!\d[ -])${NOT_REFERENCE}0[1-9]\d{0,2}(?:[ -]\d{3,4}[ -]\d{3,4}| \d{6,8})(?![\w-]|[.,]\d)`,
+    String.raw`(?<![\w.,+-])(?<!\d[ \u00A0\u202F\u2009-])${NOT_REFERENCE}0[1-9]\d{0,2}(?:[ \u00A0\u202F\u2009-]\d{3,4}[ \u00A0\u202F\u2009-]\d{3,4}|[ \u00A0\u202F\u2009]\d{6,8})(?![\w-]|[.,]\d)`,
   ),
   // de
   nationalPhone(
-    String.raw`(?<![\w.,+-])(?<!\d[ -])${NOT_REFERENCE}(?:01[5-7]\d[ /-]\d{7,8}|01[5-7]\d[ -]\d{3}[ -]\d{4,5}|0[2-9]\d{1,4}[ /-]\d{5,8}(?:[ -]\d{2,4})?)(?![\w-]|[.,]\d)`,
+    String.raw`(?<![\w.,+-])(?<!\d[ \u00A0\u202F\u2009-])${NOT_REFERENCE}(?:01[5-7]\d[ \u00A0\u202F\u2009/-]\d{7,8}|01[5-7]\d[ \u00A0\u202F\u2009-]\d{3}[ \u00A0\u202F\u2009-]\d{4,5}|0[2-9]\d{1,4}[ \u00A0\u202F\u2009/-]\d{5,8}(?:[ \u00A0\u202F\u2009-]\d{2,4})?)(?![\w-]|[.,]\d)`,
   ),
 ];
 
