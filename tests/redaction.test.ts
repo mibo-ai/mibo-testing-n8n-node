@@ -249,6 +249,20 @@ describe('maskPii', () => {
     ['(11) 91234-5678', '[phone]'],
     ['11 91234-5678', '[phone]'],
     ['tel 612 345 678.', 'tel [phone].'],
+    // National layouts shared with the workspace redaction engine.
+    ['06 12 34 56 78', '[phone]'],
+    ['call 01.23.45.67.89 now', 'call [phone] now'],
+    ['0171 2345678', '[phone]'],
+    ['0171-2345678', '[phone]'],
+    ['030 123456', '[phone]'],
+    ['0151 234 56789', '[phone]'],
+    ['07911 123456', '[phone]'],
+    ['020 7946 0958', '[phone]'],
+    ['0121 496 0000', '[phone]'],
+    ['02 1234 5678', '[phone]'],
+    ['06 1234 5678', '[phone]'],
+    ['021 123 4567', '[phone]'],
+    ['912 345 678', '[phone]'],
     // WhatsApp identifiers.
     ['5491155551234@s.whatsapp.net', '[phone]'],
     ['5491155551234@c.us', '[phone]'],
@@ -294,10 +308,31 @@ describe('maskPii', () => {
     '2026-11-30 2026-12-01 2026-12-02',
     '2024-2025 season, 1000-2000 units',
     'pages 12 2020-2030',
+    // Order numbers, prices, dates, times and IDs that sit near national layouts.
+    'order 0171234567',
+    'order 06 12',
+    'Order 2026 12 02 15 30 45',
+    'at 10 30 45',
+    '12/02/2026 15:30',
+    '02-12-2026',
+    '3 x 12 34 56 78 units',
+    'EUR 1 234 567,89',
+    'price 1 234 567.89',
+    'execution 1234567',
+    'wf-0171-2345678',
+    'exec_06_12_34_56_78',
+    'x 0171 2345678a',
   ])('leaves %s unchanged', (input) => {
     const result = maskPii(input);
     expect(result.value).toBe(input);
     expect(result.matches).toBe(0);
+  });
+
+  it('masks national layouts in a 1 MB input in linear time', () => {
+    const start = Date.now();
+    const result = maskPii('call 06 12 34 56 78 or 0171 2345678 now. '.repeat(25_000));
+    expect(Date.now() - start).toBeLessThan(5000);
+    expect(result.matches).toBe(50_000);
   });
 
   it('counts every mask', () => {
