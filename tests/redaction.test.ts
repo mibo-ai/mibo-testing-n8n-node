@@ -263,6 +263,11 @@ describe('maskPii', () => {
     ['06 1234 5678', '[phone]'],
     ['021 123 4567', '[phone]'],
     ['912 345 678', '[phone]'],
+    ['612.34.56.78', '[phone]'],
+    // US, LatAm and `+` numbers are masked after a reference keyword.
+    ['order 555-123-4567', 'order [phone]'],
+    ['ref 11 5555-1234', 'ref [phone]'],
+    ['id +34 612 345 678', 'id [phone]'],
     ['06.12.34.56.78', '[phone]'],
     ['Tel 0171 2345678', 'Tel [phone]'],
     ['ref 06 12 34 56 78 and call 06 12 34 56 78', 'ref 06 12 34 56 78 and call [phone]'],

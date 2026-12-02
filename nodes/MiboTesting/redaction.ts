@@ -66,9 +66,10 @@ const INTERNATIONAL_PHONE_PATTERN = /(?<![\w+])\+\d(?:[ ()-]{0,3}\d){7,14}(?!\w)
 // UK, Italy landline and Germany. They are narrower than the server patterns on purpose, because
 // amounts, references and dates have the same digit groups:
 // - Spain and Portugal groups of `000`, and Portugal `2xx xxx xxx`, are amounts.
-// - Spain, Portugal, Italy and Germany use no dot separator, so `200.000.000` and `0123.4567.8901` stay.
+// - Spain keeps dots only in the `612.34.56.78` form. Portugal, Italy and Germany use no dot separator, so `200.000.000` and `0123.4567.8901` stay.
 // - France needs one separator throughout, so a date and a time such as `06.12.26 15.30` stay.
-// - A reference keyword or `#` just before the number leaves it alone.
+// - A reference keyword or `#` just before the number leaves it alone. The US, LatAm and `+`
+//   patterns have no such guard.
 const NOT_REFERENCE = String.raw`(?<!\b(?:invoice|order|ref|reference|id|ticket|case)[ :.]{0,3})(?<!#\s?)`;
 const nationalPhone = (body: string): RegExp => new RegExp(body, 'gi');
 const NATIONAL_PHONE_PATTERNS = [
@@ -77,7 +78,7 @@ const NATIONAL_PHONE_PATTERNS = [
   /(?<![\w.+-])(?:\(\d{3}\)\s?|\d{3}[\s.-])\d{3}[\s.-]\d{4}(?![\w-])/g,
   // es-pt-mobile
   nationalPhone(
-    String.raw`(?<![\w.,+-])${NOT_REFERENCE}[6-9]\d{2}(?:[ -](?!000)\d{3}[ -](?!000)\d{3}|[ -]\d{2}[ -]\d{2}[ -]\d{2})(?![\w-]|[.,]\d)`,
+    String.raw`(?<![\w.,+-])${NOT_REFERENCE}[6-9]\d{2}(?:[ -](?!000)\d{3}[ -](?!000)\d{3}|[ .-]\d{2}[ .-]\d{2}[ .-]\d{2})(?![\w-]|[.,]\d)`,
   ),
   // latam
   /(?<![\w.,+-])(?:(?:\(0?\d{2,4}\)[ -]?|(?:11|15|0\d{2,4})[ -])\d{4}-\d{4}|54 9[ -]\d{2,4}[ -]\d{4}[ -]?\d{4}|(?:\(\d{2}\)[ -]?|\d{2} )9\d{4}-\d{4}|\(?(?:55|33|81)\)?[ -]\d{4}[ -]\d{4})(?![\w-]|[.,]\d)/g,
