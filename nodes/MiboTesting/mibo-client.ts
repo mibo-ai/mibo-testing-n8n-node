@@ -14,6 +14,10 @@ import {
   RETRY_BUDGET_MS,
   RETRY_JITTER_RATIO,
   RETRY_MIN_ATTEMPT_MS,
+  USER_RETRY_DEFAULT_TRIES,
+  USER_RETRY_DEFAULT_WAIT_MS,
+  USER_RETRY_MAX_TRIES,
+  USER_RETRY_MAX_WAIT_MS,
   RETRY_MAX_ATTEMPTS,
   RETRYABLE_STATUSES,
 } from './constants';
@@ -140,6 +144,17 @@ async function postWithRetry(
   options: IHttpRequestOptions & { timeout: number },
 ): Promise<unknown> {
   const cancelSignal = node.getExecutionCancelSignal?.();
+  const settings = node.getNode?.();
+  // The user's Retry On Fail setting replaces the built-in policy. n8n's own loop is not used
+  // because it needs a throw, and a Mibo outage must never stop the user's workflow.
+  const own = settings?.retryOnFail === true;
+  const maxAttempts = own
+    ? Math.min(Math.max(settings.maxTries ?? USER_RETRY_DEFAULT_TRIES, 1), USER_RETRY_MAX_TRIES)
+    : RETRY_MAX_ATTEMPTS;
+  const userWaitMs = Math.min(
+    Math.max(settings?.waitBetweenTries ?? USER_RETRY_DEFAULT_WAIT_MS, 0),
+    USER_RETRY_MAX_WAIT_MS,
+  );
   let timeout = options.timeout;
   let budgetEndsAt = 0;
   for (let attempt = 1; ; attempt++) {
@@ -150,14 +165,23 @@ async function postWithRetry(
       failure = error;
     }
     if (attempt === 1) budgetEndsAt = Date.now() + RETRY_BUDGET_MS;
-    if (cancelSignal?.aborted || attempt >= RETRY_MAX_ATTEMPTS || !isTransient(failure)) {
+    if (cancelSignal?.aborted || attempt >= maxAttempts || !isTransient(failure)) {
       throw failure;
     }
-    const baseMs = retryAfterMs(failure) ?? RETRY_BACKOFF_BASE_MS * 2 ** (attempt - 1);
+    const retryAfter = retryAfterMs(failure);
+    // Older n8n hosts ship an n8n-workflow without sleepWithAbort. They keep the single attempt.
+    if (typeof sleepWithAbort !== 'function') throw failure;
+    if (own) {
+      // The user's wait is fixed, like n8n's. Retry-After can lengthen it up to n8n's own wait
+      // limit; a longer one ends the retries.
+      if ((retryAfter ?? 0) > USER_RETRY_MAX_WAIT_MS) throw failure;
+      await sleepWithAbort(Math.max(userWaitMs, retryAfter ?? 0), cancelSignal);
+      continue;
+    }
+    const baseMs = retryAfter ?? RETRY_BACKOFF_BASE_MS * 2 ** (attempt - 1);
     const delayMs = baseMs * (1 + Math.random() * RETRY_JITTER_RATIO);
     const remainingMs = budgetEndsAt - Date.now() - delayMs;
-    // Older n8n hosts ship an n8n-workflow without sleepWithAbort. They keep the single attempt.
-    if (typeof sleepWithAbort !== 'function' || remainingMs < RETRY_MIN_ATTEMPT_MS) throw failure;
+    if (remainingMs < RETRY_MIN_ATTEMPT_MS) throw failure;
     await sleepWithAbort(delayMs, cancelSignal);
     timeout = Math.min(options.timeout, remainingMs);
   }

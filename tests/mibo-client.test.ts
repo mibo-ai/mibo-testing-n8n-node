@@ -264,12 +264,17 @@ describe('sendTrace retry', () => {
   const failure = (status: number, headers: Record<string, string> = {}) => ({
     response: { status, headers },
   });
-  const post = (httpRequest: ReturnType<typeof vi.fn>, signal?: AbortSignal) =>
+  const post = (
+    httpRequest: ReturnType<typeof vi.fn>,
+    signal?: AbortSignal,
+    settings: Record<string, unknown> = {},
+  ) =>
     sendTrace(
       // The test double implements only the two members sendTrace uses.
       {
         helpers: { httpRequest },
         getExecutionCancelSignal: () => signal,
+        getNode: () => settings,
       } as unknown as IExecuteFunctions,
       'https://api.example.com',
       'key',
@@ -351,6 +356,22 @@ describe('sendTrace retry', () => {
     await vi.advanceTimersByTimeAsync(4000);
     await result;
     expect(httpRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows the user's Retry On Fail numbers, then reports the failure", async () => {
+    const httpRequest = vi.fn().mockRejectedValue(failure(503));
+    const result = post(httpRequest, undefined, {
+      retryOnFail: true,
+      maxTries: 4,
+      waitBetweenTries: 2000,
+    }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(httpRequest).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(httpRequest).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(4000);
+    await expect(result).resolves.toMatchObject({ response: { status: 503 } });
+    expect(httpRequest).toHaveBeenCalledTimes(4);
   });
 
   it('keeps a single attempt on a host whose n8n-workflow has no sleepWithAbort', async () => {
