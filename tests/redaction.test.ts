@@ -249,6 +249,30 @@ describe('maskPii', () => {
     ['(11) 91234-5678', '[phone]'],
     ['11 91234-5678', '[phone]'],
     ['tel 612 345 678.', 'tel [phone].'],
+    // National layouts shared with the workspace redaction engine.
+    ['06 12 34 56 78', '[phone]'],
+    ['call 01.23.45.67.89 now', 'call [phone] now'],
+    ['0171 2345678', '[phone]'],
+    ['0171-2345678', '[phone]'],
+    ['030 123456', '[phone]'],
+    ['0151 234 56789', '[phone]'],
+    ['07911 123456', '[phone]'],
+    ['020 7946 0958', '[phone]'],
+    ['0121 496 0000', '[phone]'],
+    ['02 1234 5678', '[phone]'],
+    ['06 1234 5678', '[phone]'],
+    ['021 123 4567', '[phone]'],
+    ['912 345 678', '[phone]'],
+    ['612.34.56.78', '[phone]'],
+    ['order 612.34.56.78', 'order 612.34.56.78'],
+    ['id 612 34 56 78', 'id 612 34 56 78'],
+    // US, LatAm and `+` numbers are masked after a reference keyword.
+    ['order 555-123-4567', 'order [phone]'],
+    ['ref 11 5555-1234', 'ref [phone]'],
+    ['id +34 612 345 678', 'id [phone]'],
+    ['06.12.34.56.78', '[phone]'],
+    ['Tel 0171 2345678', 'Tel [phone]'],
+    ['ref 06 12 34 56 78 and call 06 12 34 56 78', 'ref 06 12 34 56 78 and call [phone]'],
     // WhatsApp identifiers.
     ['5491155551234@s.whatsapp.net', '[phone]'],
     ['5491155551234@c.us', '[phone]'],
@@ -294,10 +318,51 @@ describe('maskPii', () => {
     '2026-11-30 2026-12-01 2026-12-02',
     '2024-2025 season, 1000-2000 units',
     'pages 12 2020-2030',
+    // Order numbers, prices, dates, times and IDs that sit near national layouts.
+    'order 0171234567',
+    'order 06 12',
+    'Order 2026 12 02 15 30 45',
+    'at 10 30 45',
+    '12/02/2026 15:30',
+    '02-12-2026',
+    '3 x 12 34 56 78 units',
+    'EUR 1 234 567,89',
+    'price 1 234 567.89',
+    'execution 1234567',
+    'wf-0171-2345678',
+    'exec_06_12_34_56_78',
+    'x 0171 2345678a',
+    // Amounts, references and dated values that the national layouts must not take.
+    '250 000 000',
+    '699.99 12.50',
+    '899.00 49.99',
+    'total 899.99 10.00 909.99',
+    '720.50 10.25 EUR',
+    '650.00-12.50',
+    '600 000 000',
+    '200.000.000',
+    '1 250 000 EUR',
+    'invoice 0123 456789',
+    'Ref: 0123 456789',
+    'order #0123 456789',
+    'build 0123.4567.8901',
+    '06.12.26 15.30',
+    '06.12.2026 15.30',
+    '06-12-26 15-30',
+    '02.12.26 10.15',
+    '15.30 06.12.26',
+    '12.05.2026 09.45.30',
   ])('leaves %s unchanged', (input) => {
     const result = maskPii(input);
     expect(result.value).toBe(input);
     expect(result.matches).toBe(0);
+  });
+
+  it('masks national layouts in a 1 MB input in linear time', () => {
+    const start = Date.now();
+    const result = maskPii('call 06 12 34 56 78 or 0171 2345678 now. 06 12 34 56 7a '.repeat(18_000));
+    expect(Date.now() - start).toBeLessThan(5000);
+    expect(result.matches).toBe(36_000);
   });
 
   it('counts every mask', () => {
