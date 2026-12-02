@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.3](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.2.2...n8n-nodes-mibo-testing-v2.2.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* mask phones separated by no-break, narrow no-break and thin spaces ([#37](https://github.com/mibo-ai/mibo-testing-n8n-node/issues/37)) ([24f335c](https://github.com/mibo-ai/mibo-testing-n8n-node/commit/24f335cfda45d8eacb950fd96b9600d1efd22260))
+
 ## [2.2.2](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.2.1...n8n-nodes-mibo-testing-v2.2.2) (2026-12-02)
 
 
