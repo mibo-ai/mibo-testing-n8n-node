@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   IDataObject,
   IExecuteFunctions,
@@ -210,9 +211,9 @@ export async function sendTrace(
     'Content-Type': 'application/json',
   };
 
-  if (requestId) {
-    headers['x-request-id'] = requestId;
-  }
+  // Mibo deduplicates only on x-request-id. Without one a retry after a lost response would store
+  // a second trace, so a send with no id gets one key, reused by every attempt of that send.
+  headers['x-request-id'] = requestId || randomUUID();
 
   const response = (await postWithRetry(node, {
     method: 'POST' as IHttpRequestMethods,

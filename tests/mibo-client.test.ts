@@ -307,6 +307,30 @@ describe('sendTrace retry', () => {
     expect(ids).toEqual(['req-1', 'req-1']);
   });
 
+  it('generates one request id per send when none is given and reuses it on retries', async () => {
+    const send = async () => {
+      const httpRequest = vi
+        .fn()
+        .mockRejectedValueOnce(failure(504))
+        .mockResolvedValueOnce(ok);
+      const result = sendTrace(
+        { helpers: { httpRequest }, getNode: () => ({}) } as unknown as IExecuteFunctions,
+        'https://api.example.com',
+        'key',
+        { spans: [] } as unknown as CanonicalTracePayload,
+        30_000,
+      );
+      await vi.advanceTimersByTimeAsync(4000);
+      await result;
+      return httpRequest.mock.calls.map(([o]) => o.headers['x-request-id']);
+    };
+    const first = await send();
+    const second = await send();
+    expect(first[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(first[1]).toBe(first[0]);
+    expect(second[0]).not.toBe(first[0]);
+  });
+
   it('waits for Retry-After before retrying', async () => {
     const httpRequest = vi
       .fn()
