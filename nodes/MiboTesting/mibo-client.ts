@@ -130,7 +130,8 @@ function isTransient(error: unknown): boolean {
 
 /** n8n treats a missing, empty or non-numeric setting as unset, and limits the UI to a range. */
 function boundedSetting(value: unknown, fallback: number, min: number, max: number): number {
-  const number = Number(value || fallback);
+  // Zero is a valid wait, so only a missing or empty value takes the default.
+  const number = value === undefined || value === null || value === '' ? fallback : Number(value);
   return Number.isFinite(number) ? Math.min(Math.max(number, min), max) : fallback;
 }
 

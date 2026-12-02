@@ -406,6 +406,17 @@ describe('sendTrace retry', () => {
     expect(httpRequest).toHaveBeenCalledTimes(attempts);
   });
 
+  it('with Retry On Fail, a Wait Between Tries of 0 retries without waiting', async () => {
+    const httpRequest = vi.fn().mockRejectedValueOnce(failure(503)).mockResolvedValueOnce(ok);
+    const result = post(httpRequest, undefined, {
+      retryOnFail: true,
+      maxTries: 2,
+      waitBetweenTries: 0,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(result).resolves.toBe(ok);
+  });
+
   it('keeps a single attempt on a host whose n8n-workflow has no sleepWithAbort', async () => {
     host.hasSleepWithAbort = false;
     try {
