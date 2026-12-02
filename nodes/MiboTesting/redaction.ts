@@ -61,9 +61,9 @@ const EMAIL_PATTERN =
 // code or date after the phone is left alone. Newlines and tabs never join digit groups.
 const INTERNATIONAL_PHONE_PATTERN = /(?<![\w+])\+\d(?:[ ()-]{0,3}\d){7,14}(?!\w)/g;
 // National layouts that carry a separator or parenthesis, which tells them apart from plain IDs.
-// Vendored from `nationalPhonePatterns` in the Mibo workspace redaction rules (`packages/redaction/rules.json`,
-// @mibo/redaction 0.1.0), so the node and the workspace engine detect the same layouts: US, Spain and
-// Portugal mobile, LatAm, Portugal landline, France, UK, Italy landline and Germany. Order matches the
+// Patterns mirror Mibo's server-side redaction rules (national phone layouts), so the node and the
+// server detect the same layouts: US, Spain and Portugal mobile, LatAm, Portugal landline, France, UK,
+// Italy landline and Germany. Order matches the
 // source. Re-copy the patterns verbatim when the source changes, except `us`.
 const NATIONAL_PHONE_PATTERNS = [
   // us. Stricter than the source: a leading `-` or `.` keeps order IDs such as `ORD-123-456-7890`
