@@ -1,9 +1,25 @@
-import type { IDataObject, IExecuteFunctions, IHttpRequestMethods } from 'n8n-workflow';
+import type {
+  IDataObject,
+  IExecuteFunctions,
+  IHttpRequestMethods,
+  IHttpRequestOptions,
+} from 'n8n-workflow';
+import { sleepWithAbort } from 'n8n-workflow';
 import {
   AGENT_NOT_FOUND_CODES,
   ERROR_CODES,
   MAX_PAYLOAD_SIZE_MB,
   NON_FATAL_LIMIT_CODES,
+  RETRY_BACKOFF_BASE_MS,
+  RETRY_BUDGET_MS,
+  RETRY_JITTER_RATIO,
+  RETRY_MIN_ATTEMPT_MS,
+  USER_RETRY_DEFAULT_TRIES,
+  USER_RETRY_DEFAULT_WAIT_MS,
+  USER_RETRY_MAX_TRIES,
+  USER_RETRY_MAX_WAIT_MS,
+  RETRY_MAX_ATTEMPTS,
+  RETRYABLE_STATUSES,
 } from './constants';
 import type { CanonicalTracePayload, MiboErrorResponse, MiboSuccessResponse } from './types';
 
@@ -89,6 +105,98 @@ export function getPayloadSizeWarning(sizeBytes: number): string | null {
   return null;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function retryAfterMs(error: unknown): number | undefined {
+  const response = isRecord(error) ? error.response : undefined;
+  const headers = isRecord(response) && isRecord(response.headers) ? response.headers : {};
+  const entry = Object.entries(headers).find(([name]) => name.toLowerCase() === 'retry-after');
+  const seconds = Number(entry?.[1]);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
+}
+
+/**
+ * Transient means the same request may succeed a moment later: a busy or rate-limited Mibo, a bad
+ * gateway, or no HTTP answer at all (reset, timeout). Every other 4xx or 5xx is final. A missing
+ * status also covers a bad URL or refused connection, which costs one short wait before the same
+ * outcome.
+ */
+function isTransient(error: unknown): boolean {
+  const status = httpStatus(error);
+  return status === undefined || RETRYABLE_STATUSES.includes(status);
+}
+
+/** n8n treats a missing, empty or non-numeric setting as unset, and limits the UI to a range. */
+function boundedSetting(value: unknown, fallback: number, min: number, max: number): number {
+  // Zero is a valid wait, so only a missing or empty value takes the default.
+  const number = value === undefined || value === null || value === '' ? fallback : Number(value);
+  return Number.isFinite(number) ? Math.min(Math.max(number, min), max) : fallback;
+}
+
+/**
+ * The first attempt keeps the user's full timeout. Retries are bounded: they share
+ * RETRY_BUDGET_MS, counted from the first failure, for waiting and for the attempts themselves,
+ * with at most RETRY_MAX_ATTEMPTS attempts in total, because the node blocks the user's workflow.
+ * The wait is Retry-After (or exponential backoff) plus proportional jitter so rejected requests
+ * do not collide again. A wait that does not leave room for a meaningful attempt, including a
+ * Retry-After beyond the budget, ends the retries with the last error. Cancelling the execution
+ * stops the wait and the request. Retrying is safe: every attempt carries the same x-request-id,
+ * which Mibo stores as the trace's external id, so a repeat updates the trace instead of
+ * duplicating it.
+ */
+async function postWithRetry(
+  node: IExecuteFunctions,
+  options: IHttpRequestOptions & { timeout: number },
+): Promise<unknown> {
+  const cancelSignal = node.getExecutionCancelSignal?.();
+  const settings = node.getNode?.();
+  // The user's Retry On Fail setting replaces the built-in policy. n8n's own loop is not used
+  // because it needs a throw, and a Mibo outage must never stop the user's workflow.
+  const own = settings?.retryOnFail === true;
+  const maxAttempts = own
+    ? boundedSetting(settings.maxTries, USER_RETRY_DEFAULT_TRIES, 1, USER_RETRY_MAX_TRIES)
+    : RETRY_MAX_ATTEMPTS;
+  const userWaitMs = boundedSetting(
+    settings?.waitBetweenTries,
+    USER_RETRY_DEFAULT_WAIT_MS,
+    0,
+    USER_RETRY_MAX_WAIT_MS,
+  );
+  let timeout = options.timeout;
+  let budgetEndsAt = 0;
+  for (let attempt = 1; ; attempt++) {
+    let failure: unknown;
+    try {
+      return await node.helpers.httpRequest({ ...options, timeout, abortSignal: cancelSignal });
+    } catch (error) {
+      failure = error;
+    }
+    if (attempt === 1) budgetEndsAt = Date.now() + RETRY_BUDGET_MS;
+    if (cancelSignal?.aborted || attempt >= maxAttempts || !isTransient(failure)) {
+      throw failure;
+    }
+    const retryAfter = retryAfterMs(failure);
+    // Older n8n hosts ship an n8n-workflow without sleepWithAbort. They keep the single attempt.
+    if (typeof sleepWithAbort !== 'function') throw failure;
+    if (own) {
+      // The user's wait is the floor. Retry-After can lengthen it up to n8n's own wait limit; a
+      // longer one ends the retries. Jitter on top keeps requests rejected together apart.
+      if ((retryAfter ?? 0) > USER_RETRY_MAX_WAIT_MS) throw failure;
+      const waitMs = Math.max(userWaitMs, retryAfter ?? 0);
+      await sleepWithAbort(waitMs * (1 + Math.random() * RETRY_JITTER_RATIO), cancelSignal);
+      continue;
+    }
+    const baseMs = retryAfter ?? RETRY_BACKOFF_BASE_MS * 2 ** (attempt - 1);
+    const delayMs = baseMs * (1 + Math.random() * RETRY_JITTER_RATIO);
+    const remainingMs = budgetEndsAt - Date.now() - delayMs;
+    if (remainingMs < RETRY_MIN_ATTEMPT_MS) throw failure;
+    await sleepWithAbort(delayMs, cancelSignal);
+    timeout = Math.min(options.timeout, remainingMs);
+  }
+}
+
 export async function sendTrace(
   node: IExecuteFunctions,
   serverUrl: string,
@@ -106,7 +214,7 @@ export async function sendTrace(
     headers['x-request-id'] = requestId;
   }
 
-  const response = (await node.helpers.httpRequest({
+  const response = (await postWithRetry(node, {
     method: 'POST' as IHttpRequestMethods,
     url: `${serverUrl}/public/traces`,
     headers,

@@ -2,6 +2,17 @@ export const DEFAULT_SERVER_URL = 'https://api.mibo-ai.com';
 export const MIBO_APP_URL = 'https://app.mibo-ai.com';
 export const DOCS_URL = 'https://docs.mibo-ai.com/n8n-node/setup/';
 export const DEFAULT_TIMEOUT_SECONDS = 30;
+export const RETRYABLE_STATUSES: readonly number[] = [429, 502, 503, 504];
+export const RETRY_MAX_ATTEMPTS = 3;
+export const RETRY_BUDGET_MS = 4000;
+export const RETRY_BACKOFF_BASE_MS = 500;
+export const RETRY_JITTER_RATIO = 0.5;
+export const RETRY_MIN_ATTEMPT_MS = 1000;
+// n8n's own Retry On Fail defaults and limits.
+export const USER_RETRY_DEFAULT_TRIES = 3;
+export const USER_RETRY_MAX_TRIES = 5;
+export const USER_RETRY_DEFAULT_WAIT_MS = 1000;
+export const USER_RETRY_MAX_WAIT_MS = 5000;
 export const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const MAX_PAYLOAD_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
