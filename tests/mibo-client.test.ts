@@ -374,6 +374,38 @@ describe('sendTrace retry', () => {
     expect(httpRequest).toHaveBeenCalledTimes(4);
   });
 
+  it.each([
+    ['lengthens the wait to Retry-After', { 'Retry-After': '3' }, 1000, 3000, 2],
+    ['ends the retries when Retry-After exceeds 5 s', { 'Retry-After': '30' }, 1000, 0, 1],
+  ])('with Retry On Fail, %s', async (_case, headers, waitBetweenTries, waitMs, calls) => {
+    const httpRequest = vi.fn().mockRejectedValue(failure(503, headers));
+    const result = post(httpRequest, undefined, {
+      retryOnFail: true,
+      maxTries: 2,
+      waitBetweenTries,
+    }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(Math.max(waitMs - 1, 0));
+    expect(httpRequest).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await result;
+    expect(httpRequest).toHaveBeenCalledTimes(calls);
+  });
+
+  it.each([
+    ['non-numeric', { maxTries: 'abc', waitBetweenTries: 'abc' }, 3],
+    ['empty', { maxTries: '', waitBetweenTries: '' }, 3],
+    ['too large', { maxTries: 99, waitBetweenTries: 99_999 }, 5],
+    ['too small', { maxTries: -4, waitBetweenTries: -5 }, 1],
+  ])('bounds %s Retry On Fail settings', async (_case, values, attempts) => {
+    const httpRequest = vi.fn().mockRejectedValue(failure(503));
+    const result = post(httpRequest, undefined, { retryOnFail: true, ...values }).catch(
+      (e: unknown) => e,
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    await result;
+    expect(httpRequest).toHaveBeenCalledTimes(attempts);
+  });
+
   it('keeps a single attempt on a host whose n8n-workflow has no sleepWithAbort', async () => {
     host.hasSleepWithAbort = false;
     try {

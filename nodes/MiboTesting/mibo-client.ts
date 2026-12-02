@@ -128,6 +128,12 @@ function isTransient(error: unknown): boolean {
   return status === undefined || RETRYABLE_STATUSES.includes(status);
 }
 
+/** n8n treats a missing, empty or non-numeric setting as unset, and limits the UI to a range. */
+function boundedSetting(value: unknown, fallback: number, min: number, max: number): number {
+  const number = Number(value || fallback);
+  return Number.isFinite(number) ? Math.min(Math.max(number, min), max) : fallback;
+}
+
 /**
  * The first attempt keeps the user's full timeout. Retries are bounded: they share
  * RETRY_BUDGET_MS, counted from the first failure, for waiting and for the attempts themselves,
@@ -149,10 +155,12 @@ async function postWithRetry(
   // because it needs a throw, and a Mibo outage must never stop the user's workflow.
   const own = settings?.retryOnFail === true;
   const maxAttempts = own
-    ? Math.min(Math.max(settings.maxTries ?? USER_RETRY_DEFAULT_TRIES, 1), USER_RETRY_MAX_TRIES)
+    ? boundedSetting(settings.maxTries, USER_RETRY_DEFAULT_TRIES, 1, USER_RETRY_MAX_TRIES)
     : RETRY_MAX_ATTEMPTS;
-  const userWaitMs = Math.min(
-    Math.max(settings?.waitBetweenTries ?? USER_RETRY_DEFAULT_WAIT_MS, 0),
+  const userWaitMs = boundedSetting(
+    settings?.waitBetweenTries,
+    USER_RETRY_DEFAULT_WAIT_MS,
+    0,
     USER_RETRY_MAX_WAIT_MS,
   );
   let timeout = options.timeout;
@@ -172,10 +180,11 @@ async function postWithRetry(
     // Older n8n hosts ship an n8n-workflow without sleepWithAbort. They keep the single attempt.
     if (typeof sleepWithAbort !== 'function') throw failure;
     if (own) {
-      // The user's wait is fixed, like n8n's. Retry-After can lengthen it up to n8n's own wait
-      // limit; a longer one ends the retries.
+      // The user's wait is the floor. Retry-After can lengthen it up to n8n's own wait limit; a
+      // longer one ends the retries. Jitter on top keeps requests rejected together apart.
       if ((retryAfter ?? 0) > USER_RETRY_MAX_WAIT_MS) throw failure;
-      await sleepWithAbort(Math.max(userWaitMs, retryAfter ?? 0), cancelSignal);
+      const waitMs = Math.max(userWaitMs, retryAfter ?? 0);
+      await sleepWithAbort(waitMs * (1 + Math.random() * RETRY_JITTER_RATIO), cancelSignal);
       continue;
     }
     const baseMs = retryAfter ?? RETRY_BACKOFF_BASE_MS * 2 ** (attempt - 1);
