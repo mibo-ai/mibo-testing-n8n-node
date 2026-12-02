@@ -156,7 +156,8 @@ async function postWithRetry(
     const baseMs = retryAfterMs(failure) ?? RETRY_BACKOFF_BASE_MS * 2 ** (attempt - 1);
     const delayMs = baseMs * (1 + Math.random() * RETRY_JITTER_RATIO);
     const remainingMs = budgetEndsAt - Date.now() - delayMs;
-    if (remainingMs < RETRY_MIN_ATTEMPT_MS) throw failure;
+    // Older n8n hosts ship an n8n-workflow without sleepWithAbort. They keep the single attempt.
+    if (typeof sleepWithAbort !== 'function' || remainingMs < RETRY_MIN_ATTEMPT_MS) throw failure;
     await sleepWithAbort(delayMs, cancelSignal);
     timeout = Math.min(options.timeout, remainingMs);
   }

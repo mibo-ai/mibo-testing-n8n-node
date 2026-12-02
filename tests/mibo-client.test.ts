@@ -2,6 +2,18 @@ import type { CanonicalTracePayload } from '../nodes/MiboTesting/types';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const host = vi.hoisted(() => ({ hasSleepWithAbort: true }));
+
+vi.mock('n8n-workflow', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('n8n-workflow')>();
+  return {
+    ...actual,
+    get sleepWithAbort() {
+      return host.hasSleepWithAbort ? actual.sleepWithAbort : undefined;
+    },
+  };
+});
+
 import type { IExecuteFunctions } from 'n8n-workflow';
 import {
   calculatePayloadSize,
@@ -339,6 +351,17 @@ describe('sendTrace retry', () => {
     await vi.advanceTimersByTimeAsync(4000);
     await result;
     expect(httpRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a single attempt on a host whose n8n-workflow has no sleepWithAbort', async () => {
+    host.hasSleepWithAbort = false;
+    try {
+      const httpRequest = vi.fn().mockRejectedValue(failure(503));
+      await expect(post(httpRequest)).rejects.toMatchObject({ response: { status: 503 } });
+      expect(httpRequest).toHaveBeenCalledTimes(1);
+    } finally {
+      host.hasSleepWithAbort = true;
+    }
   });
 
   it('does not retry a 400', async () => {
