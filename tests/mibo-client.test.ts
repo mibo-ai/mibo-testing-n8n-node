@@ -249,28 +249,40 @@ describe('sendTrace', () => {
 
 describe('sendTrace retry', () => {
   const ok = { headers: { 'x-mibo-trace-id': 't1' }, body: {} };
-  const busy = (headers: Record<string, string> = {}) => ({
-    response: { status: 503, headers, data: { error: { code: 'TRACE_INGEST_BUSY' } } },
+  const failure = (status: number, headers: Record<string, string> = {}) => ({
+    response: { status, headers },
   });
-  const post = (httpRequest: ReturnType<typeof vi.fn>) =>
+  const post = (httpRequest: ReturnType<typeof vi.fn>, signal?: AbortSignal) =>
     sendTrace(
-      { helpers: { httpRequest } } as unknown as IExecuteFunctions,
+      // The test double implements only the two members sendTrace uses.
+      {
+        helpers: { httpRequest },
+        getExecutionCancelSignal: () => signal,
+      } as unknown as IExecuteFunctions,
       'https://api.example.com',
       'key',
-      { spans: [] } as never,
-      1000,
+      { spans: [] } as unknown as CanonicalTracePayload,
+      30_000,
       'req-1',
     );
 
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
   });
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
-  it('delivers after a busy answer, reusing the same request id', async () => {
-    const httpRequest = vi.fn().mockRejectedValueOnce(busy()).mockResolvedValueOnce(ok);
+  it.each([
+    ['429', failure(429)],
+    ['502', failure(502)],
+    ['503', failure(503)],
+    ['504', failure(504)],
+    ['a network reset', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })],
+  ])('delivers after %s, reusing the same request id', async (_case, error) => {
+    const httpRequest = vi.fn().mockRejectedValueOnce(error).mockResolvedValueOnce(ok);
     const result = post(httpRequest);
     await vi.advanceTimersByTimeAsync(4000);
     await expect(result).resolves.toBe(ok);
@@ -278,44 +290,59 @@ describe('sendTrace retry', () => {
     expect(ids).toEqual(['req-1', 'req-1']);
   });
 
-  it('waits for Retry-After plus jitter when it fits the budget', async () => {
+  it('waits for Retry-After before retrying', async () => {
     const httpRequest = vi
       .fn()
-      .mockRejectedValueOnce(busy({ 'Retry-After': '2' }))
+      .mockRejectedValueOnce(failure(503, { 'Retry-After': '2' }))
       .mockResolvedValueOnce(ok);
     const result = post(httpRequest);
     await vi.advanceTimersByTimeAsync(1999);
     expect(httpRequest).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(300);
+    await vi.advanceTimersByTimeAsync(1);
     await expect(result).resolves.toBe(ok);
   });
 
-  it('gives up at once when Retry-After exceeds the budget', async () => {
-    const httpRequest = vi.fn().mockRejectedValue(busy({ 'retry-after': '30' }));
+  it('gives up without waiting when Retry-After exceeds the budget', async () => {
+    const httpRequest = vi.fn().mockRejectedValue(failure(503, { 'retry-after': '30' }));
     await expect(post(httpRequest)).rejects.toMatchObject({ response: { status: 503 } });
     expect(httpRequest).toHaveBeenCalledTimes(1);
   });
 
-  it('stops after three attempts within the budget', async () => {
-    const httpRequest = vi.fn().mockRejectedValue(busy());
+  it('stops after three attempts', async () => {
+    const httpRequest = vi.fn().mockRejectedValue(failure(503));
     const result = post(httpRequest).catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(4000);
     await expect(result).resolves.toMatchObject({ response: { status: 503 } });
     expect(httpRequest).toHaveBeenCalledTimes(3);
   });
 
-  it('retries a network error without an HTTP status', async () => {
-    const httpRequest = vi
-      .fn()
-      .mockRejectedValueOnce(new Error('socket hang up'))
-      .mockResolvedValueOnce(ok);
-    const result = post(httpRequest);
+  it('keeps the first attempt timeout and bounds retries by the remaining budget', async () => {
+    // The first attempt spends its whole 30 s, as a hung Mibo would.
+    const httpRequest = vi.fn(async () => {
+      await vi.advanceTimersByTimeAsync(httpRequest.mock.calls.length === 1 ? 30_000 : 0);
+      throw Object.assign(new Error('timeout'), { code: 'ECONNABORTED' });
+    });
+    const result = post(httpRequest).catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(4000);
-    await expect(result).resolves.toBe(ok);
+    await result;
+    const timeouts = httpRequest.mock.calls.map(([o]) => (o as { timeout: number }).timeout);
+    expect(timeouts[0]).toBe(30_000);
+    expect(timeouts.slice(1).every((t) => t <= 4000 - 500)).toBe(true);
+  });
+
+  it('stops retrying once the execution is cancelled', async () => {
+    const controller = new AbortController();
+    const httpRequest = vi.fn().mockRejectedValue(failure(503));
+    const result = post(httpRequest, controller.signal).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(100);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(4000);
+    await result;
+    expect(httpRequest).toHaveBeenCalledTimes(1);
   });
 
   it('does not retry a 400', async () => {
-    const httpRequest = vi.fn().mockRejectedValue({ response: { status: 400 } });
+    const httpRequest = vi.fn().mockRejectedValue(failure(400));
     await expect(post(httpRequest)).rejects.toMatchObject({ response: { status: 400 } });
     expect(httpRequest).toHaveBeenCalledTimes(1);
   });

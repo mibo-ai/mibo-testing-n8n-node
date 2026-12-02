@@ -1,5 +1,10 @@
-import type { IDataObject, IExecuteFunctions, IHttpRequestMethods } from 'n8n-workflow';
-import { sleep } from 'n8n-workflow';
+import type {
+  IDataObject,
+  IExecuteFunctions,
+  IHttpRequestMethods,
+  IHttpRequestOptions,
+} from 'n8n-workflow';
+import { sleepWithAbort } from 'n8n-workflow';
 import {
   AGENT_NOT_FOUND_CODES,
   ERROR_CODES,
@@ -7,7 +12,8 @@ import {
   NON_FATAL_LIMIT_CODES,
   RETRY_BACKOFF_BASE_MS,
   RETRY_BUDGET_MS,
-  RETRY_JITTER_MS,
+  RETRY_JITTER_RATIO,
+  RETRY_MIN_ATTEMPT_MS,
   RETRY_MAX_ATTEMPTS,
   RETRYABLE_STATUSES,
 } from './constants';
@@ -95,18 +101,23 @@ export function getPayloadSizeWarning(sizeBytes: number): string | null {
   return null;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
 function retryAfterMs(error: unknown): number | undefined {
-  const headers = (error as { response?: { headers?: Record<string, unknown> } }).response?.headers;
-  const entry = Object.entries(headers ?? {}).find(
-    ([name]) => name.toLowerCase() === 'retry-after',
-  );
+  const response = isRecord(error) ? error.response : undefined;
+  const headers = isRecord(response) && isRecord(response.headers) ? response.headers : {};
+  const entry = Object.entries(headers).find(([name]) => name.toLowerCase() === 'retry-after');
   const seconds = Number(entry?.[1]);
   return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
 }
 
 /**
  * Transient means the same request may succeed a moment later: a busy or rate-limited Mibo, a bad
- * gateway, or no HTTP answer at all (reset, timeout). Every other 4xx or 5xx is final.
+ * gateway, or no HTTP answer at all (reset, timeout). Every other 4xx or 5xx is final. A missing
+ * status also covers a bad URL or refused connection, which costs one short wait before the same
+ * outcome.
  */
 function isTransient(error: unknown): boolean {
   const status = httpStatus(error);
@@ -114,35 +125,40 @@ function isTransient(error: unknown): boolean {
 }
 
 /**
- * Posts with at most RETRY_MAX_ATTEMPTS attempts and RETRY_BUDGET_MS of total waiting, because the
- * node blocks the user's workflow. The wait honors Retry-After plus jitter so rejected requests do
- * not collide again. Retrying is safe: every attempt carries the same x-request-id, which Mibo
- * stores as the trace's external id, so a repeat updates the trace instead of duplicating it.
+ * The first attempt keeps the user's full timeout. Retries are bounded: they share
+ * RETRY_BUDGET_MS, counted from the first failure, for waiting and for the attempts themselves,
+ * with at most RETRY_MAX_ATTEMPTS attempts in total, because the node blocks the user's workflow.
+ * The wait is Retry-After (or exponential backoff) plus proportional jitter so rejected requests
+ * do not collide again. A wait that does not leave room for a meaningful attempt, including a
+ * Retry-After beyond the budget, ends the retries with the last error. Cancelling the execution
+ * stops the wait and the request. Retrying is safe: every attempt carries the same x-request-id,
+ * which Mibo stores as the trace's external id, so a repeat updates the trace instead of
+ * duplicating it.
  */
 async function postWithRetry(
   node: IExecuteFunctions,
-  options: Parameters<IExecuteFunctions['helpers']['httpRequest']>[0],
+  options: IHttpRequestOptions & { timeout: number },
 ): Promise<unknown> {
-  let waitedMs = 0;
+  const cancelSignal = node.getExecutionCancelSignal?.();
+  let timeout = options.timeout;
+  let budgetEndsAt = 0;
   for (let attempt = 1; ; attempt++) {
     let failure: unknown;
     try {
-      return await node.helpers.httpRequest(options);
+      return await node.helpers.httpRequest({ ...options, timeout, abortSignal: cancelSignal });
     } catch (error) {
       failure = error;
     }
-    const delayMs =
-      (retryAfterMs(failure) ?? RETRY_BACKOFF_BASE_MS * 2 ** (attempt - 1)) +
-      Math.random() * RETRY_JITTER_MS;
-    if (
-      attempt >= RETRY_MAX_ATTEMPTS ||
-      !isTransient(failure) ||
-      waitedMs + delayMs > RETRY_BUDGET_MS
-    ) {
+    if (attempt === 1) budgetEndsAt = Date.now() + RETRY_BUDGET_MS;
+    if (cancelSignal?.aborted || attempt >= RETRY_MAX_ATTEMPTS || !isTransient(failure)) {
       throw failure;
     }
-    waitedMs += delayMs;
-    await sleep(delayMs);
+    const baseMs = retryAfterMs(failure) ?? RETRY_BACKOFF_BASE_MS * 2 ** (attempt - 1);
+    const delayMs = baseMs * (1 + Math.random() * RETRY_JITTER_RATIO);
+    const remainingMs = budgetEndsAt - Date.now() - delayMs;
+    if (remainingMs < RETRY_MIN_ATTEMPT_MS) throw failure;
+    await sleepWithAbort(delayMs, cancelSignal);
+    timeout = Math.min(options.timeout, remainingMs);
   }
 }
 

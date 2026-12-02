@@ -15,6 +15,7 @@ The node observes a workflow; it does **not** participate in it.
 - Outbound HTTP **must** go through `this.helpers.httpRequest`. No `axios`, no `node-fetch`, no `fetch`, no `http.request`.
 - Reason: n8n's verification pipeline rejects nodes that bring their own HTTP stack (proxy/SSL/retry policy bypass, supply-chain risk).
 - Timeouts: declare `timeout` on every `httpRequest` call. A call without an explicit timeout is a bug.
+- Retries live only in `postWithRetry` (`mibo-client.ts`): transient statuses and network errors, at most 3 attempts, the first with the full timeout and the retries inside a short shared budget, the same `x-request-id` each time, and the execution cancel signal honored. Do not add other retry loops.
 - Headers carrying credentials are set per-request, never logged.
 
 ## Supply chain
