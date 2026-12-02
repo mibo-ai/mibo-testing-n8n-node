@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.2.2](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.2.1...n8n-nodes-mibo-testing-v2.2.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* mask French, German, Italian, UK and Portuguese national phone layouts ([#36](https://github.com/mibo-ai/mibo-testing-n8n-node/issues/36)) ([8536b0a](https://github.com/mibo-ai/mibo-testing-n8n-node/commit/8536b0a6ad859308b6dce132366323adfce580a4))
+* retry transient ingest failures with bounded backoff ([#34](https://github.com/mibo-ai/mibo-testing-n8n-node/issues/34)) ([bfa481c](https://github.com/mibo-ai/mibo-testing-n8n-node/commit/bfa481c786b9a866ccedfc0dfd854c84a7aa5c42))
+
 ## [2.2.1](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.2.0...n8n-nodes-mibo-testing-v2.2.1) (2026-12-01)
 
 
