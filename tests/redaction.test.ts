@@ -264,6 +264,8 @@ describe('maskPii', () => {
     ['021 123 4567', '[phone]'],
     ['912 345 678', '[phone]'],
     ['612.34.56.78', '[phone]'],
+    ['order 612.34.56.78', 'order 612.34.56.78'],
+    ['id 612 34 56 78', 'id 612 34 56 78'],
     // US, LatAm and `+` numbers are masked after a reference keyword.
     ['order 555-123-4567', 'order [phone]'],
     ['ref 11 5555-1234', 'ref [phone]'],
@@ -332,6 +334,11 @@ describe('maskPii', () => {
     'x 0171 2345678a',
     // Amounts, references and dated values that the national layouts must not take.
     '250 000 000',
+    '699.99 12.50',
+    '899.00 49.99',
+    'total 899.99 10.00 909.99',
+    '720.50 10.25 EUR',
+    '650.00-12.50',
     '600 000 000',
     '200.000.000',
     '1 250 000 EUR',
