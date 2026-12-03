@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.4](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.2.3...n8n-nodes-mibo-testing-v2.2.4) (2026-12-02)
+
+
+### Bug Fixes
+
+* send one stable x-request-id per send so retries never duplicate a trace ([#39](https://github.com/mibo-ai/mibo-testing-n8n-node/issues/39)) ([7e04679](https://github.com/mibo-ai/mibo-testing-n8n-node/commit/7e04679bfbab714d394db4aac823cd04b090b211))
+
 ## [2.2.3](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.2.2...n8n-nodes-mibo-testing-v2.2.3) (2026-12-02)
 
 
