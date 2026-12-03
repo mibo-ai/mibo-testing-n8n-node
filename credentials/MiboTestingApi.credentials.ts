@@ -75,8 +75,25 @@ export class MiboTestingApi implements ICredentialType {
       baseURL: MIBO_API_URL_EXPRESSION,
       // A redirect would forward x-api-key to wherever it points.
       disableFollowRedirect: true,
-      url: '/health',
+      // Authenticated endpoint, so the test validates the key and not only reachability.
+      url: '/public/api-keys/verify',
       method: 'GET',
     },
+    rules: [
+      {
+        type: 'responseCode',
+        properties: {
+          value: 401,
+          message: 'Mibo rejected the API key. It is invalid, revoked or expired.',
+        },
+      },
+      {
+        type: 'responseCode',
+        properties: {
+          value: 429,
+          message: 'Mibo rate-limited the credential test. Try again in a minute.',
+        },
+      },
+    ],
   };
 }
