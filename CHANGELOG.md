@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.5](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.2.4...n8n-nodes-mibo-testing-v2.2.5) (2026-12-03)
+
+
+### Bug Fixes
+
+* credential test verifies the API key ([#41](https://github.com/mibo-ai/mibo-testing-n8n-node/issues/41)) ([fc063fe](https://github.com/mibo-ai/mibo-testing-n8n-node/commit/fc063fed4d46664d0df52f2fdea4af4377873e51))
+
 ## [2.2.4](https://github.com/mibo-ai/mibo-testing-n8n-node/compare/n8n-nodes-mibo-testing-v2.2.3...n8n-nodes-mibo-testing-v2.2.4) (2026-12-02)
 
 
