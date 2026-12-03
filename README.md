@@ -69,6 +69,8 @@ Create a new credential of type **Mibo Testing API** with the following fields:
 | **n8n API Key** | No | Your n8n instance API key. Enables automatic workflow node detection without needing a separate "Get Workflow" node. To create one: open n8n, go to **Settings > API**, and click **Create an API Key**. The key only needs the **workflow:read** scope. |
 | **n8n API URL** | No | The URL of your n8n instance's REST API. Defaults to `http://localhost:5678/api/v1`, which works for most setups since the node runs inside n8n itself. Change only for n8n Cloud or custom deployments. |
 
+When you save the credential, n8n tests it by sending the API key to Mibo. The test fails with a clear message if the key is invalid, revoked or expired.
+
 ### Node Setup
 
 Add the **Mibo Testing** node at the end of your workflow (or wherever you want to capture the trace). It always captures every executed node in the workflow — there are no filters or manual node lists to maintain.

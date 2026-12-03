@@ -374,4 +374,14 @@ describe('credential test base URL rule', () => {
     expect(request.baseURL).toBe(MIBO_API_URL_EXPRESSION);
     expect(request.disableFollowRedirect).toBe(true);
   });
+
+  it('verifies the key through the authenticated endpoint and explains rejections', () => {
+    const { request, rules } = new MiboTestingApi().test;
+    expect(request.url).toBe('/public/api-keys/verify');
+    expect(request.method).toBe('GET');
+    expect(rules).toEqual([
+      expect.objectContaining({ type: 'responseCode', properties: expect.objectContaining({ value: 401 }) }),
+      expect.objectContaining({ type: 'responseCode', properties: expect.objectContaining({ value: 429 }) }),
+    ]);
+  });
 });
