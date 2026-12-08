@@ -94,7 +94,7 @@ If neither source is available, the node errors with a link to <https://docs.mib
 
 | Parameter | Description |
 |-----------|-------------|
-| **Agent ID** | Your agent UUID in Mibo Testing. Leave empty if the API key is already scoped to a single agent. |
+| **Agent ID** | Your agent UUID in Mibo Testing. Leave empty to let Mibo create or reuse one agent per n8n workflow, or if the API key is already scoped to a single agent. |
 | **Request ID Override** | Optional override for the `x-request-id` used to correlate this trace. Leave empty to detect it from incoming webhook headers, falling back to the n8n execution ID. Mibo stores one trace per request ID, so a constant value makes every later execution a no-op: use a value that is unique per execution. |
 | **Include Metadata** | Add environment, version, and custom fields to the trace metadata. |
 | **Automatic Sensitive Data Protection** | Enabled by default. Replaces common secret-bearing keys and safe name patterns such as `databasePassword`, `myApiKey`, `aiKey`, `openAiKey`, authorization headers, cookies, access tokens, refresh tokens, and private keys with `[REDACTED]` before transmission. Token-usage metrics such as `promptTokens` and `totalTokens` are preserved. |

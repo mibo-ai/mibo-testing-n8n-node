@@ -47,7 +47,7 @@ API keys are stored as password fields and never logged.
 
 | Parameter | Description |
 |-----------|-------------|
-| **Agent ID** | UUID of your agent in Mibo Testing. Leave empty if the API key is already scoped to a single agent. |
+| **Agent ID** | UUID of your agent in Mibo Testing. Leave empty to let Mibo create or reuse one agent per n8n workflow, or if the API key is already scoped to a single agent. |
 | **Request ID Override** | Optional override for the `x-request-ID` used to correlate this trace. Leave empty to detect it from incoming webhook headers, falling back to the n8n execution ID. |
 | **Include Metadata** | When on, exposes a Metadata collection with **Environment**, **Version**, and **Additional Fields** (JSON). |
 | **Automatic Sensitive Data Protection** | Enabled by default. Protects common secrets and safe secret-name patterns before transmission. |
@@ -268,12 +268,12 @@ Authentication: `x-api-key` header.
 
 If you send a `platformId`, only that agent is used. The API reads it from the top level of the request body, then from `mibo.platform_id` or `platformId` inside `metadata`.
 
-The key's single-agent restriction applies only when no `platformId` is sent. In that case the key's agent is used automatically.
+If no `platformId` is sent, a single-agent key uses its own agent. With a workspace key, the API creates or reuses the agent from the workflow ID, so each n8n workflow becomes its own agent. Leaving **Agent ID** empty is the normal setup.
 
 The API returns `400 CUSTOM_API_PLATFORM_NOT_FOUND` in these cases:
 
 - The `platformId` names an agent that doesn't exist, is deleted or archived, or isn't allowed for the key. This applies to a single-agent key too.
-- No `platformId` is sent and the key isn't restricted to a single agent.
+- The key is restricted to specific agents and the request matches none of them. Restricted keys never create agents.
 
 ### Error codes
 
@@ -281,7 +281,7 @@ The API returns `400 CUSTOM_API_PLATFORM_NOT_FOUND` in these cases:
 |------|-------------|
 | `UNAUTHORIZED` | The `x-api-key` header is missing, or the API key doesn't exist or has been revoked |
 | `EMAIL_NOT_VERIFIED` | The API key owner's email is not verified |
-| `CUSTOM_API_PLATFORM_NOT_FOUND` | Agent can't be resolved — wrong `platformId` or API-key restrictions don't match |
+| `CUSTOM_API_PLATFORM_NOT_FOUND` | An explicit `platformId` doesn't resolve, or a restricted key doesn't match the agent |
 | `VALIDATION_ERROR` | Request body failed validation |
 | `PAYLOAD_TOO_LARGE` | Trace exceeds the 10 MB limit |
 | `TRACE_TOO_DEEP` | Span fields nest more than 100 levels deep, counting JSON inside strings. The trace is not stored. |
